@@ -33,9 +33,9 @@ export function Pagination({ pagination, label, listId }) {
 
   return (
     <nav className="nota-pagination" aria-label={'Halaman ' + label}>
-      <span className="nota-pagination-range" role="status">{first}–{last} dari {total}</span>
+      <span className="nota-pagination-range" role="status"><strong>{first}–{last}</strong> dari {total}</span>
       <div className="nota-pagination-actions">
-        <button type="button" disabled={page === 1} onClick={() => goTo(page - 1)} aria-controls={listId}>Sebelumnya</button>
+        <button type="button" className="nota-pagination-prev" disabled={page === 1} onClick={() => goTo(page - 1)} aria-controls={listId}>Sebelumnya</button>
         <label className="nota-pagination-page">
           <span>Hal.</span>
           <select value={page} aria-label={'Pilih halaman ' + label} aria-controls={listId}
@@ -44,7 +44,7 @@ export function Pagination({ pagination, label, listId }) {
           </select>
           <span>/ {pageCount}</span>
         </label>
-        <button type="button" disabled={page === pageCount} onClick={() => goTo(page + 1)} aria-controls={listId}>Berikutnya</button>
+        <button type="button" className="nota-pagination-next" disabled={page === pageCount} onClick={() => goTo(page + 1)} aria-controls={listId}>Berikutnya</button>
       </div>
     </nav>
   )
