@@ -106,6 +106,7 @@ function LoginPage({ signIn, notice: initialNotice }) {
 
   return (
     <div className="login-page">
+      <div className="login-card">
       <section className="login-brand" aria-hidden="true">
         <div className="login-egg" />
         <p className="login-store">{storeName}</p>
@@ -119,7 +120,7 @@ function LoginPage({ signIn, notice: initialNotice }) {
             {usernameField}
             <label>Password<PasswordInput name="password" autoComplete="current-password" /></label>
             {error && <p className="login-error" role="alert">{error}</p>}
-            <button className="login-submit" type="submit" disabled={busy}>{busy ? 'Memeriksa…' : 'Masuk'}</button>
+            <button className="login-submit" type="submit" disabled={busy} aria-busy={busy}>{busy ? 'Memeriksa…' : 'Masuk'}</button>
             <button className="login-link" type="button" onClick={() => go('forgot')}>Lupa password?</button>
           </form>
         )}
@@ -129,7 +130,7 @@ function LoginPage({ signIn, notice: initialNotice }) {
             <p className="login-lead">Kode 6 digit dikirim ke nomor WhatsApp yang terdaftar di akun ini.</p>
             {usernameField}
             {error && <p className="login-error" role="alert">{error}</p>}
-            <button className="login-submit" type="submit" disabled={busy}>{busy ? 'Mengirim…' : 'Kirim kode OTP'}</button>
+            <button className="login-submit" type="submit" disabled={busy} aria-busy={busy}>{busy ? 'Mengirim…' : 'Kirim kode OTP'}</button>
             <button className="login-link" type="button" onClick={() => go('login')}>Kembali ke halaman masuk</button>
           </form>
         )}
@@ -145,7 +146,7 @@ function LoginPage({ signIn, notice: initialNotice }) {
             <label>Password baru<PasswordInput name="newPassword" autoComplete="new-password" minLength={8} /></label>
             <label>Ulangi password baru<PasswordInput name="confirmPassword" autoComplete="new-password" minLength={8} /></label>
             {error && <p className="login-error" role="alert">{error}</p>}
-            <button className="login-submit" type="submit" disabled={busy}>{busy ? 'Mengganti…' : 'Ganti password'}</button>
+            <button className="login-submit" type="submit" disabled={busy} aria-busy={busy}>{busy ? 'Mengganti…' : 'Ganti password'}</button>
             <div className="login-actions">
               <button className="login-link" type="button" disabled={busy || resendWait > 0} onClick={() => requestCode()}>
                 {resendWait > 0 ? `Kirim ulang kode dalam ${resendWait} detik` : 'Kirim ulang kode'}
@@ -155,6 +156,7 @@ function LoginPage({ signIn, notice: initialNotice }) {
           </form>
         )}
       </main>
+      </div>
     </div>
   )
 }
