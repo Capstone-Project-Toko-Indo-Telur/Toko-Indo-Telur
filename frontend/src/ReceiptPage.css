@@ -19,25 +19,34 @@
 }
 
 .nota-page a { color: inherit; text-decoration: none; }
+/* Paging bar shared by every list. Container query: in a narrow column (customer list) the buttons share the full width. */
 .nota-pagination {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px;
-  margin-top: 12px; padding: 8px 12px; border: 1px solid var(--nota-line);
-  border-radius: 12px; background: #fff; color: var(--nota-muted); font-size: 14px;
+  container-type: inline-size;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px;
+  margin-top: 12px; padding: 8px 8px 8px 16px; border: 1px solid var(--nota-line);
+  border-radius: 14px; background: #fff; color: var(--nota-muted); font-size: 14px;
 }
 .nota-pagination-range { font-variant-numeric: tabular-nums; }
-.nota-pagination-actions, .nota-pagination-page { display: flex; align-items: center; gap: 7px; }
-.nota-pagination-actions { flex-wrap: wrap; }
+.nota-pagination-range strong { color: var(--nota-ink); font-weight: 700; }
+.nota-pagination-actions, .nota-pagination-page { display: flex; align-items: center; gap: 8px; }
+.nota-pagination-page { white-space: nowrap; }
 .nota-page .nota-pagination button {
-  min-height: 42px; padding: 6px 9px; border-radius: 9px; color: var(--nota-accent); font-weight: 600;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 44px; padding: 0 14px; border-radius: 10px; color: var(--nota-accent); font-weight: 650;
 }
-.nota-page .nota-pagination button:disabled { opacity: .45; }
+.nota-pagination-prev::before { content: '‹'; font-size: 20px; line-height: 1; }
+.nota-pagination-next::after { content: '›'; font-size: 20px; line-height: 1; }
+.nota-page .nota-pagination button:disabled { background: #f3f6f6; border-color: transparent; color: #9aaaa7; cursor: default; }
 .nota-pagination-page select {
-  min-height: 42px; padding-inline: 6px; border: 1px solid var(--nota-line);
-  border-radius: 9px; background: #fff; color: var(--nota-ink); font: inherit;
+  min-height: 44px; padding: 0 8px; border: 1px solid var(--nota-line);
+  border-radius: 10px; background: #fff; color: var(--nota-ink); font: inherit; font-weight: 650; cursor: pointer;
 }
-@media screen and (max-width: 520px) {
-  .nota-pagination { padding-inline: 8px; }
+@container (max-width: 460px) {
+  .nota-pagination-actions { flex: 1 1 100%; }
+  .nota-page .nota-pagination-actions button { flex: 1; padding-inline: 8px; }
+  .nota-pagination-page > span:first-child { display: none; }
 }
+
 .nota-page button, .nota-page input { font: inherit; letter-spacing: inherit; }
 .nota-page button { color: inherit; background: #fff; border: 1px solid var(--nota-line); border-radius: 12px; padding: 8px 14px; }
 .nota-page button:hover:not(:disabled) { background: #eef4f4; }
@@ -499,9 +508,9 @@
 .nota-customer-layout { display: grid; grid-template-columns: minmax(200px, 35%) minmax(0, 1fr); gap: 20px; }
 .nota-customer-list, .nota-customer-detail { display: grid; gap: 8px; align-content: start; }
 .nota-customer-list input { min-height: 50px; margin-bottom: 4px; }
-.nota-page .nota-customer-list button { display: flex; align-items: center; gap: 12px; min-height: 82px; text-align: left; padding: 12px 16px; border-radius: 16px; }
-.nota-page .nota-customer-list button[aria-pressed="true"] { border-color: var(--nota-accent); background: var(--nota-tint); }
-.nota-customer-list button > span:last-child { display: grid; }
+.nota-page .nota-customer-list > button { display: flex; align-items: center; gap: 12px; min-height: 82px; text-align: left; padding: 12px 16px; border-radius: 16px; }
+.nota-page .nota-customer-list > button[aria-pressed="true"] { border-color: var(--nota-accent); background: var(--nota-tint); }
+.nota-customer-list > button > span:last-child { display: grid; }
 .nota-customer-profile { padding: 20px; }
 .nota-customer-profile h2 { font-size: 26px; }
 .nota-customer-profile-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
@@ -654,7 +663,7 @@
   .nota-card-copy strong, .nota-item-head h2 { font-size: 18px; }
   .nota-card-copy small, .nota-slip figcaption { font-size: 15px; }
   .nota-item-card, .nota-customer-profile, .nota-detail-summary, .nota-save { padding: 16px; }
-  .nota-customer-list button { min-height: 76px; }
+  .nota-customer-list > button { min-height: 76px; }
   .nota-detail-top h1, .nota-customer-profile h2 { font-size: 26px; }
   .nota-sync-filters { margin-block: 16px; }
   .nota-order-header h2, .nota-recipient h2 { font-size: 21px; }
@@ -688,17 +697,20 @@
   .nota-exit { padding-block: 6px; }
 }
 
-.nota-account-grid { display: grid; grid-template-columns: minmax(208px, .8fr) repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start; }
+.nota-account-grid { display: grid; grid-template-columns: minmax(208px, .8fr) repeat(2, minmax(0, 1fr)); gap: 20px; }
 .nota-account-card { display: grid; gap: 13px; padding: 24px; }
 .nota-account-card h2 { margin: 0; font-size: 21px; }
 .nota-account-card label { display: grid; gap: 6px; font-weight: 600; }
 .nota-account-card input { width: 100%; min-height: 48px; font-weight: 400; }
 .nota-page .nota-account-card .nota-primary { min-height: 48px; }
-.nota-account-hint { margin-top: -4px; color: var(--nota-muted); font-size: 15px; }
-.nota-account-summary { justify-items: center; text-align: center; }
+/* The two forms share one height and bottom-aligned buttons; the profile card keeps its own height. */
+.nota-page form.nota-account-card { display: flex; flex-direction: column; }
+.nota-page form.nota-account-card .nota-primary { margin-top: auto; }
+.nota-account-summary { justify-items: center; text-align: center; align-self: start; }
 .nota-account-summary .nota-avatar { width: 83px; height: 83px; font-size: 34px; background: #fbf3e1; color: var(--nota-side); box-shadow: 0 0 0 4px #fff, 0 0 0 6px var(--nota-yolk); }
 .nota-account-summary p { margin-top: -10px; color: var(--nota-muted); }
 .nota-account-summary > button:not(.nota-text-button) { min-height: 48px; display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; font-weight: 600; }
+.nota-account-hint { margin-top: -4px; color: var(--nota-muted); font-size: 15px; }
 @media (max-width: 1250px) { .nota-account-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .nota-account-summary { grid-column: 1 / -1; } }
 @media (max-width: 760px) { .nota-account-grid { grid-template-columns: 1fr; gap: 16px; } .nota-account-card { padding: 20px; } }
 
