@@ -58,7 +58,7 @@ try {
   assert.equal((await call("/api/auth/login", { method: "POST", body: { username: "tidak.ada", password: "x" } })).status, 401);
   const login = await call("/api/auth/login", { method: "POST", body: { username: " IBU ", password: "rahasia-lama" } });
   assert.equal(login.status, 200);
-  assert.deepEqual({ ...login.body.data, id: undefined }, { id: undefined, username: "ibu", displayName: "Ibu Uji", phone: null });
+  assert.deepEqual({ ...login.body.data, id: undefined }, { id: undefined, username: "ibu", displayName: "Ibu Uji", phone: null, email: null, emailVerified: false });
   assert.match(login.cookie, /^indo_telur_session=/);
   assert.match(login.rawSetCookie, /HttpOnly/i);
   assert.match(login.rawSetCookie, /SameSite=Lax/i);
@@ -97,8 +97,10 @@ try {
   assert.equal((await call("/api/auth/logout", { method: "POST", cookie: leaving })).status, 200);
   assert.equal((await call("/api/dashboard", { cookie: leaving })).status, 401, "logout ends the session");
 
-  // Forgot password via WhatsApp OTP; the sender is stubbed so no message leaves the test.
-  const { setOtpSenderForTest } = await import("../src/routes/auth.routes.js");
+  // Forgot password via email OTP; the sender is stubbed so no message leaves the test.
+  process.env.NODE_ENV = "test";
+  const { forgotRateLimiter } = await import("../src/routes/auth.routes.js");
+  const { setOtpSenderForTest } = await import("../src/services/email.service.js");
   let sentOtp = null;
   setOtpSenderForTest(async (otp) => { sentOtp = otp; });
   const settle = () => new Promise((resolve) => setTimeout(resolve, 300));
@@ -110,53 +112,116 @@ try {
   assert.equal(withPhone.body.data.phone, "6281234567890", "local 08… numbers are stored as 62…");
   assert.equal((await call("/api/auth/account", { method: "PUT", cookie: lupaSession, body: account })).body.data.phone, "6281234567890", "omitting phone keeps it");
 
-  const unknown = await call("/api/auth/forgot", { method: "POST", body: { username: "tidak.ada" } });
-  await settle();
-  assert.equal(unknown.status, 200);
-  assert.equal(sentOtp, null, "no code for unknown users");
-  const forgot = await call("/api/auth/forgot", { method: "POST", body: { username: "lupa" } });
-  await settle();
-  assert.equal(forgot.body.data.message, unknown.body.data.message, "same reply, so usernames cannot be probed");
-  assert.equal(sentOtp.phone, "6281234567890");
-  assert.match(sentOtp.code, /^\d{6}$/);
-  const { rows: [storedCode] } = await pool.query("SELECT code_hash FROM password_reset_codes");
-  assert.ok(!storedCode.code_hash.includes(sentOtp.code), "only a hash of the code is stored");
-  const firstCode = sentOtp.code;
+  const email = "kasir@example.test";
+  const post = (path, body, cookie) => call("/api/auth/" + path, { method: "POST", body, cookie });
+  const request = (address, currentPassword = "rahasia-awal", cookie = lupaSession) =>
+    post("email/request", {email: address, currentPassword}, cookie);
+  const verify = (address, code) => post("email/verify", {email: address, code}, lupaSession);
+  const recover = address => post("forgot", {email: address});
+  const reset = code => post("reset", {email, code, newPassword: "rahasia-pulih"});
+  const ageCodes = () => pool.query("UPDATE password_reset_codes SET created_at=created_at-interval '2 minutes'");
+  assert.equal((await request(email, "salah")).status, 403);
+  assert.equal((await request("lama@example.test")).status, 200);
+  const enrollment = sentOtp.code;
   sentOtp = null;
-  await call("/api/auth/forgot", { method: "POST", body: { username: "lupa" } });
+  const generic = await recover("lama@example.test");
   await settle();
-  assert.equal(sentOtp, null, "a second request within 60 seconds sends nothing");
-
-  const wrongCode = firstCode === "000000" ? "111111" : "000000";
-  assert.equal((await call("/api/auth/reset", { method: "POST", body: { username: "lupa", code: wrongCode, newPassword: "rahasia-pulih" } })).status, 400);
-  assert.equal((await call("/api/auth/reset", { method: "POST", body: { username: "lupa", code: firstCode, newPassword: "pendek" } })).status, 400);
-  assert.equal((await call("/api/auth/reset", { method: "POST", body: { username: "lupa", code: firstCode, newPassword: "rahasia-pulih" } })).status, 200);
-  assert.equal((await call("/api/dashboard", { cookie: lupaSession })).status, 401, "reset signs out every device");
-  assert.equal((await call("/api/auth/reset", { method: "POST", body: { username: "lupa", code: firstCode, newPassword: "rahasia-lagi" } })).status, 400, "codes are single use");
-  assert.equal((await call("/api/auth/login", { method: "POST", body: { username: "lupa", password: "rahasia-pulih" } })).status, 200);
-
-  await pool.query("UPDATE password_reset_codes SET created_at = created_at - INTERVAL '2 minutes'");
-  await call("/api/auth/forgot", { method: "POST", body: { username: "lupa" } });
+  assert.equal(sentOtp, null);
+  assert.equal((await reset(enrollment)).status, 400);
+  assert.equal((await verify(email, enrollment)).status, 400);
+  assert.equal((await verify("lama@example.test", enrollment)).status, 200);
+  await recover("lama@example.test");
+  await settle();
+  const oldReset = sentOtp.code;
+  await pool.query("UPDATE email_verification_codes SET created_at=now()-interval '2 minutes'");
+  assert.equal((await request(" KASIR@Example.Test ")).status, 200);
+  assert.equal((await call("/api/auth/me", { cookie: lupaSession })).body.data.email, "lama@example.test");
+  assert.equal((await verify(email, sentOtp.code)).body.data.email, email);
+  assert.equal((await reset(oldReset)).status, 400);
+  const second = await post("login", {username:"keluar",password:"rahasia-keluar"});
+  assert.equal((await request(email, "rahasia-keluar", second.cookie)).status, 409);
+  await pool.query("UPDATE password_reset_codes SET created_at=now()-interval '2 hours'");
+  sentOtp = null;
+  const unknown = await recover("absent@example.test");
+  await settle();
+  assert.deepEqual(unknown.body, generic.body);
+  assert.equal(sentOtp, null);
+  const replies = await Promise.all([recover(email), recover(email), recover(email)]);
+  assert.ok(replies.every(r => r.status === 200 && r.body.data.message === generic.body.data.message));
+  await settle();
+  assert.equal(sentOtp.email, email);
+  assert.match(sentOtp.code,/^\d{6}$/);
+  const firstCode = sentOtp.code;
+  const active = await pool.query("SELECT code_hash FROM password_reset_codes WHERE used_at IS NULL");
+  assert.equal(active.rowCount,1);
+  assert.match(active.rows[0].code_hash,/^scrypt\$/);
+  sentOtp = null;
+  await recover(email);
+  await settle();
+  assert.equal(sentOtp,null);
+  await ageCodes();
+  await recover(email);
+  await settle();
+  assert.equal((await reset(firstCode)).status,400);
+  assert.equal((await post("reset",{email,code:sentOtp.code,newPassword:"pendek"})).status,400);
+  const concurrent = await Promise.all([reset(sentOtp.code),reset(sentOtp.code)]);
+  assert.deepEqual(concurrent.map(r => r.status).sort(),[200,400]);
+  assert.equal((await reset(sentOtp.code)).status,400);
+  assert.equal((await call("/api/dashboard",{cookie:lupaSession})).status,401);
+  assert.equal((await post("login",{username:"lupa",password:"rahasia-awal"})).status,401);
+  assert.equal((await post("login",{username:"lupa",password:"rahasia-pulih"})).status,200);
+  await ageCodes();
+  await recover(email);
   await settle();
   const guessed = sentOtp.code;
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    const guess = String((Number(guessed) + attempt + 1) % 1_000_000).padStart(6, "0");
-    await call("/api/auth/reset", { method: "POST", body: { username: "lupa", code: guess, newPassword: "rahasia-tebak" } });
-  }
-  assert.equal((await call("/api/auth/reset", { method: "POST", body: { username: "lupa", code: guessed, newPassword: "rahasia-tebak" } })).status, 400, "code dies after 5 wrong guesses");
+  const wrongAttempts = await Promise.all(Array.from({length: 6}, (_, offset) =>
+    reset(String((Number(guessed) + offset + 1) % 1_000_000).padStart(6, "0"))));
+  assert.ok(wrongAttempts.every(result => result.status === 400));
+  assert.equal((await pool.query("SELECT attempts FROM password_reset_codes WHERE used_at IS NULL")).rows[0].attempts, 5);
+  assert.equal((await call("/api/auth/reset", { method: "POST", body: { email, code: guessed, newPassword: "rahasia-tebak" } })).status, 400, "code dies after 5 wrong guesses");
 
   await pool.query("UPDATE password_reset_codes SET created_at = created_at - INTERVAL '2 minutes'");
   sentOtp = null;
-  await call("/api/auth/forgot", { method: "POST", body: { username: "lupa" } });
+  await call("/api/auth/forgot", { method: "POST", body: { email } });
   await settle();
   await pool.query("UPDATE password_reset_codes SET expires_at = NOW() - INTERVAL '1 second' WHERE used_at IS NULL");
-  assert.equal((await call("/api/auth/reset", { method: "POST", body: { username: "lupa", code: sentOtp.code, newPassword: "rahasia-basi" } })).status, 400, "expired codes are rejected");
+  assert.equal((await call("/api/auth/reset", { method: "POST", body: { email, code: sentOtp.code, newPassword: "rahasia-basi" } })).status, 400, "expired codes are rejected");
+
+  forgotRateLimiter.reset(); // Independent account-quota scenario in the same process.
+  await pool.query("UPDATE password_reset_codes SET created_at=created_at-interval '2 minutes'");
+  setOtpSenderForTest(async () => { throw new Error("mock delivery failure"); });
+  await recover(email);
+  await settle();
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM password_reset_codes WHERE used_at IS NULL")).rows[0].n, 0);
+  await pool.query("UPDATE password_reset_codes SET created_at=created_at-interval '2 minutes'");
+  const before = await pool.query("SELECT count(*)::int AS n FROM password_reset_codes WHERE created_at>now()-interval '1 hour'");
+  assert.equal(before.rows[0].n, 5);
+  await recover(email);
+  await settle();
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM password_reset_codes WHERE created_at>now()-interval '1 hour'")).rows[0].n, 5);
 
   const other = await call("/api/auth/login", { method: "POST", body: { username: "keluar", password: "rahasia-keluar" } });
   assert.equal(other.status, 200);
   assert.equal((await call("/api/auth/account", { method: "PUT", cookie: other.cookie, body: { username: "keluar", displayName: "Keluar", phone: "+62 812 3456 7890" } })).status, 409, "one number per account");
 
-  console.log("OK: login, sesi, proteksi dashboard/produk, ubah akun, ganti password, kedaluwarsa, batas percobaan, logout, dan lupa password via OTP WhatsApp.");
+  const signedIn = await post("login", {username:"lupa",password:"rahasia-pulih"});
+  const detach = (cookie, currentPassword) => call("/api/auth/email", { method:"DELETE", cookie, body:{currentPassword} });
+  assert.equal((await detach(null,"rahasia-pulih")).status,401);
+  assert.equal((await detach(signedIn.cookie,"salah")).status,403);
+  assert.equal((await call("/api/auth/me",{cookie:signedIn.cookie})).body.data.email,email);
+  for (const table of ["password_reset_codes","email_verification_codes"]) {
+    await pool.query(`UPDATE ${table} SET used_at=NULL WHERE user_id=(SELECT id FROM users WHERE username='lupa')`);
+  }
+  const removed = await detach(signedIn.cookie,"rahasia-pulih");
+  assert.equal(removed.status,200);
+  assert.equal(removed.body.data.email,null);
+  assert.equal(removed.body.data.emailVerified,false);
+  for (const table of ["password_reset_codes","email_verification_codes"]) {
+    assert.equal((await pool.query(`SELECT id FROM ${table} WHERE used_at IS NULL`)).rowCount,0);
+  }
+  assert.equal((await call("/api/auth/me",{cookie:signedIn.cookie})).status,200);
+
+  console.log("OK: login, sesi, proteksi dashboard/produk, ubah akun, ganti password, kedaluwarsa, batas percobaan, logout, dan lupa password via OTP email.");
 } finally {
   if (server) await new Promise((resolve) => server.close(resolve));
   if (pool) await pool.end();

@@ -39,6 +39,7 @@ try {
   await pool.query(await readFile(new URL("../src/database/migrations/008_user_accounts.sql", import.meta.url), "utf8"));
   await pool.query(await readFile(new URL("../src/database/migrations/009_password_reset_otp.sql", import.meta.url), "utf8"));
   await pool.query(await readFile(new URL("../src/database/migrations/010_income_entries.sql", import.meta.url), "utf8"));
+  await pool.query(await readFile(new URL("../src/database/migrations/013_email_recovery.sql", import.meta.url), "utf8"));
   const { hashPassword } = await import("../src/auth.js");
   await pool.query("INSERT INTO users (username, display_name, password_hash) VALUES ('uji', 'Uji', $1)", [await hashPassword("rahasia-uji")]);
   const { rows: [legacyUnpaid] } = await pool.query("SELECT payment_method, paid_at FROM transactions WHERE client_transaction_id=$1", [legacyUnpaidId]);

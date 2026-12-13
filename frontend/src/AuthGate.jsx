@@ -35,6 +35,7 @@ function PasswordInput({ name, autoComplete, minLength }) {
 
 function LoginPage({ signIn, notice: initialNotice }) {
   const [mode, setMode] = useState('login')
+  const [email, setEmail] = useState('')
   const [username, setUsername] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -57,6 +58,7 @@ function LoginPage({ signIn, notice: initialNotice }) {
   }
 
   async function run(action) {
+    if (busy) return
     setBusy(true)
     setError('')
     try {
@@ -77,7 +79,7 @@ function LoginPage({ signIn, notice: initialNotice }) {
   function requestCode(event) {
     event?.preventDefault()
     run(async () => {
-      const data = await apiRequest('/api/auth/forgot', 'POST', { username })
+      const data = await apiRequest('/api/auth/forgot', 'POST', { email })
       setResendAt(Date.now() + data.resendAfterSeconds * 1000)
       setNow(Date.now())
       go('reset', data.message)
@@ -92,10 +94,13 @@ function LoginPage({ signIn, notice: initialNotice }) {
       return
     }
     run(async () => {
-      await apiRequest('/api/auth/reset', 'POST', { username, code: form.get('code'), newPassword: form.get('newPassword') })
+      await apiRequest('/api/auth/reset', 'POST', { email, code: form.get('code'), newPassword: form.get('newPassword') })
       go('login', 'Password diganti. Masuk dengan password baru.')
     })
   }
+
+  const emailField = <label>Email pemulihan<input type="email" autoComplete="email" maxLength={254} value={email}
+    onChange={event => setEmail(event.target.value)} required readOnly={mode === 'reset'} /></label>
 
   const usernameField = (
     <label>Username
@@ -127,8 +132,8 @@ function LoginPage({ signIn, notice: initialNotice }) {
         {mode === 'forgot' && (
           <form key="forgot" className="login-form" onSubmit={requestCode}>
             <h1>Pulihkan akun</h1>
-            <p className="login-lead">Kode 6 digit dikirim ke nomor WhatsApp yang terdaftar di akun ini.</p>
-            {usernameField}
+            <p className="login-lead">Kode 6 digit dikirim ke email pemulihan yang sudah diverifikasi.</p>
+            {emailField}
             {error && <p className="login-error" role="alert">{error}</p>}
             <button className="login-submit" type="submit" disabled={busy} aria-busy={busy}>{busy ? 'Mengirim…' : 'Kirim kode OTP'}</button>
             <button className="login-link" type="button" onClick={() => go('login')}>Kembali ke halaman masuk</button>
@@ -138,7 +143,7 @@ function LoginPage({ signIn, notice: initialNotice }) {
           <form key="reset" className="login-form" onSubmit={resetPassword}>
             <h1>Masukkan kode OTP</h1>
             {notice && <p className="login-notice" role="status">{notice}</p>}
-            {usernameField}
+            {emailField}
             <label>Kode OTP
               <input className="login-otp" name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6}
                 placeholder="••••••" title="6 digit angka" required autoFocus />

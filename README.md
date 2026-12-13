@@ -20,7 +20,7 @@ Sistem Nota Digital & Chatbot Toko Indo Telur adalah aplikasi kasir berbasis web
 | --- | --- | --- |
 | **Implemented** | API Produk (`/api/products`) | `GET` katalog tetap publik untuk kebutuhan AI; `POST`, `PUT`, dan `DELETE` memerlukan sesi login. CRUD memvalidasi SKU, nama, dan harga non-negatif. |
 | **Implemented** | API Dashboard (`/api/dashboard`) | Semua endpoint memerlukan sesi: snapshot, pelanggan, produk/stok, satuan, nota, pembayaran, pemasukan manual (`POST /income`, `DELETE /income/:id`), serta backup/restore. Snapshot juga memuat `incomeEntries`. |
-| **Implemented** | Database & Migration PostgreSQL | Migration `001`–`010`: skema inti, dashboard, pembayaran, webhook/outbox, satuan produk, recovery webhook, akun/sesi, OTP reset password, serta pemasukan manual. Constraint stok, trigger audit movement, dan idempotensi receipt tersedia. |
+| **Implemented** | Database & Migration PostgreSQL | Migration `001`–`013`: skema inti, dashboard, pembayaran, webhook/outbox, satuan produk, recovery webhook, akun/sesi, OTP reset password, serta pemasukan manual. Constraint stok, trigger audit movement, dan idempotensi receipt tersedia. |
 | **Implemented** | Frontend Dashboard Kasir | Antarmuka React 19 + Vite: pembuatan nota 3-langkah, riwayat/CSV, produk, pelanggan, backup/restore, akun, pemulihan password, dan catatan pemasukan. Antarmuka pembayaran belum dihubungkan ke endpoint payment. |
 | **Implemented** | Ekspor riwayat nota dan pemasukan | Mengunduh seluruh hasil filter sebagai laporan Excel berformat atau CSV. Nama file memuat tanggal ekspor. |
 | **Implemented** | AI Intent Classification & Product Matcher | Layanan FastAPI (publik di `https://winsencoded-toko-indo-telur-ai.hf.space`): klasifikasi 5 kelas intent (`sapaan`, `format_pesanan`, `cek_stok`, `cek_harga`, `lainnya`) dengan model `tfidf_linear_svc` hasil retraining dataset handoff Data Science (`Accuracy 0.9583`, `Macro-F1 0.9599` pada 48 sampel uji terdeduplikasi; data dummy sintetis, bukan performa produksi), pencocokan produk toleran typo via RapidFuzz, dan saran balasan Gemini dengan *factuality guard*. |
@@ -29,7 +29,7 @@ Sistem Nota Digital & Chatbot Toko Indo Telur adalah aplikasi kasir berbasis web
 | **Partially Implemented** | Berbagi Nota Digital | Berbagi teks nota via Web Share API atau clipboard/TXT. Ekspor format PDF atau gambar belum tersedia. |
 | **Implemented** | Cetak Struk 58 mm | CSS print layout 58 mm tersedia dan pencetakan langsung ke printer fisik Bluetooth Iware ZJ-5809 telah dicoba serta berhasil. |
 | **Implemented** | Autentikasi & Akun | Login username/password, sesi cookie HttpOnly, password hash `scrypt`, logout, perubahan username/nama/nomor WhatsApp/password, serta akun awal via CLI tersedia. Tidak ada registrasi mandiri atau RBAC. |
-| **Implemented** | Pemulihan Password OTP WhatsApp | OTP 6 digit berlaku 10 menit, maksimal 5 verifikasi, cooldown kirim ulang 60 detik, dan batas 5 pengiriman/jam. OTP di-hash dan sekali pakai; reset mengakhiri sesi aktif. Pada development tanpa kredensial Meta, OTP dapat muncul di terminal backend. Pengiriman WhatsApp live belum teruji. |
+| **Implemented** | Pemulihan Password OTP Email | OTP 6 digit berlaku 10 menit, maksimal 5 verifikasi, cooldown kirim ulang 60 detik, dan batas 5 pengiriman/jam. OTP di-hash dan sekali pakai; reset mengakhiri sesi aktif. Hanya email terverifikasi dapat memulihkan akun; tidak ada fallback terminal. SMTP Gmail live belum diuji. |
 | **Implemented** | Catatan Pemasukan Sederhana | Menampilkan pemasukan receipt yang sudah dibayar dan entri manual, filter bulan/tahun, total/jumlah/rata-rata, ekspor CSV, hapus entri manual, serta backup/restore `incomeEntries`. Ini bukan laporan laba-rugi atau sistem akuntansi lengkap. |
 | **Planned** | Analisis Data Science Transaksi | Analisis pola transaksi riil UMKM, EDA mendalam, dan rekomendasi bisnis masih direncanakan menunggu data transaksi asli UMKM berizin. |
 | **Partially Implemented** | Deployment Publik | AI Service FastAPI sudah terdeploy dan terverifikasi publik di Hugging Face Spaces (`https://winsencoded-toko-indo-telur-ai.hf.space`). Frontend React dan Backend Express masih lokal dan belum memiliki URL hosting publik. |
@@ -243,7 +243,7 @@ npm.cmd run user:create -- kasir "Nama Kasir"
 npm.cmd run dev           # Menjalankan backend di http://localhost:3000
 ```
 
-Perintah `user:create` membuat akun kasir awal melalui CLI; password diminta secara interaktif oleh terminal dan minimal 8 karakter. Tidak ada registrasi mandiri. Setelah masuk, isi nomor WhatsApp akun di menu **Akun** agar pemulihan password dapat menggunakan OTP.
+Perintah `user:create` membuat akun kasir awal melalui CLI; password diminta secara interaktif oleh terminal dan minimal 8 karakter. Tidak ada registrasi mandiri. Setelah masuk, verifikasi email pemulihan di menu **Akun** agar pemulihan password dapat menggunakan OTP.
 
 ### 2. Frontend Dashboard (React + Vite)
 
@@ -280,6 +280,10 @@ Untuk mengaktifkan balasan Gemini, isi variabel `GEMINI_API_KEY` di `ai-service/
 
 ---
 
+### Konfigurasi pemulihan email
+
+Lihat [kontrak API dan panduan Gmail SMTP](docs/auth-email.md). Login tetap memakai username; WhatsApp chatbot tidak berubah.
+
 ## Verifikasi & Pengujian yang Tersedia
 
 Catatan: `npm.cmd run db:verify` saat ini juga memverifikasi tabel singleton PostgreSQL `chatbot_settings` dari migration `011_chatbot_settings.sql`.
@@ -298,7 +302,7 @@ Pengujian yang sudah dapat dijalankan dan diverifikasi di repository ini:
    cd backend
    npm.cmd run test:auth
    ```
-   *Menguji skema terisolasi untuk login valid/tidak valid, proteksi dashboard dan operasi tulis produk (sementara `GET /api/products` tetap publik), sesi cookie HttpOnly, kedaluwarsa & logout, perubahan akun, penggantian password, serta pemulihan OTP WhatsApp dengan sender mock (termasuk batas 5 percobaan salah, cooldown 60 detik, dan kode kedaluwarsa).*
+   *Menguji skema terisolasi untuk login valid/tidak valid, proteksi dashboard dan operasi tulis produk (sementara `GET /api/products` tetap publik), sesi cookie HttpOnly, kedaluwarsa & logout, perubahan akun, penggantian password, serta pemulihan OTP email dengan sender mock (termasuk batas 5 percobaan salah, cooldown 60 detik, dan kode kedaluwarsa).*
 
 3. **Integration Test Product API (`backend/`):**
    ```powershell
@@ -355,7 +359,7 @@ Pengujian yang sudah dapat dijalankan dan diverifikasi di repository ini:
 | `GET` | `/api/db-check` | Publik | Cek koneksi live ke PostgreSQL dan waktu server |
 | `POST` | `/api/auth/login` | Publik | Login username & password; set cookie sesi `HttpOnly` |
 | `POST` | `/api/auth/logout` | Publik | Menghapus sesi aktif dan membersihkan cookie |
-| `POST` | `/api/auth/forgot` | Publik | Meminta OTP 6 digit ke WhatsApp terdaftar (atau terminal backend saat development) |
+| `POST` | `/api/auth/forgot` | Publik | Meminta OTP 6 digit ke email terverifikasi; respons generik |
 | `POST` | `/api/auth/reset` | Publik | Verifikasi OTP 6 digit, ganti password, dan akhiri semua sesi aktif |
 | `GET` | `/api/auth/me` | Sesi | Mengambil profil akun yang sedang login |
 | `PUT` | `/api/auth/account` | Sesi | Mengubah username, nama tampilan, dan nomor WhatsApp akun |
