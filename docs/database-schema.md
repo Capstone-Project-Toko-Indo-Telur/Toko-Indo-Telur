@@ -256,3 +256,7 @@ npm.cmd run db:verify  # Memverifikasi 9 tabel aplikasi, sequence invoice, forei
 0. Migration `011_chatbot_settings.sql` menambahkan tabel singleton `chatbot_settings`; verifikasi tabel ini dijalankan oleh `backend/scripts/verify-database.js`.
 1. Skrip `backend/scripts/verify-database.js` memverifikasi 9 tabel aplikasi (`chatbot_settings`, `customers`, `dashboard_settings`, `products`, `transactions`, `transaction_items`, `stock_movements`, `sync_records`, `webhook_deliveries`), sequence `dashboard_invoice_seq`, foreign key, constraint stok, constraint status pembayaran (`ck_transactions_payment_state`), serta constraint unique `(provider, external_message_id)` dan status `webhook_deliveries`.
 2. Perubahan skema database di masa mendatang wajib dibuat melalui file migrasi baru. Mekanisme checksum SHA-256 pada tabel `schema_migrations` menolak perubahan isi pada file yang sudah dijalankan.
+
+## Migration 013 — email pemulihan
+
+Kolom nullable users.email dan users.email_verified_at menjaga kompatibilitas akun lama. Email disimpan trim/lowercase dengan indeks unik lower(email). Nomor telepon dipertahankan. Tabel email_verification_codes menyimpan alamat pending, user_id, hash scrypt, waktu penerbitan/kedaluwarsa/pemakaian, dan jumlah percobaan. Tabel password_reset_codes tetap terpisah; kode kanal lama dibatalkan saat migrasi. RLS diaktifkan pada tabel baru. Owner PostgreSQL dapat melewati RLS default; hak runtime production tetap diaudit pada Fase 4.

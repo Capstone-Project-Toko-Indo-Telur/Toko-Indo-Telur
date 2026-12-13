@@ -1,3 +1,4 @@
+import RecoveryEmail from './RecoveryEmail.jsx'
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import './ReceiptPage.css'
@@ -1285,9 +1286,9 @@ function AccountView({ account, setAccount, signOut, profile, editProfile, notif
           <p className="nota-account-hint">Huruf kecil, angka, titik, atau garis bawah. Dipakai saat masuk.</p>
           <label>Nomor WhatsApp<input name="phone" type="tel" inputMode="tel" autoComplete="tel" placeholder="081234567890"
             defaultValue={account.phone ? '0' + account.phone.slice(2) : ''} /></label>
-          <p className="nota-account-hint">{account.phone ? 'Kode OTP lupa password dikirim ke nomor ini.' : 'Isi supaya bisa memulihkan akun lewat kode OTP kalau lupa password.'}</p>
           <button className="nota-primary" type="submit" disabled={saving !== ''}>{saving === 'account' ? 'Menyimpan…' : 'Simpan data login'}</button>
         </form>
+        <RecoveryEmail account={account} setAccount={setAccount} />
         <form className="nota-order-panel nota-account-card" onSubmit={changePassword}>
           <h2>Ganti password</h2>
           <label>Password saat ini<input name="currentPassword" type="password" autoComplete="current-password" required /></label>

@@ -86,14 +86,14 @@ export function clearSessionCookie(res) {
 }
 
 export function publicUser(row) {
-  return { id: row.id, username: row.username, displayName: row.display_name, phone: row.phone ?? null };
+  return { id: row.id, username: row.username, displayName: row.display_name, phone: row.phone ?? null, email: row.email ?? null, emailVerified: Boolean(row.email_verified_at) };
 }
 
 export async function requireAuth(req, res, next) {
   const token = readSessionToken(req);
   if (token) {
     const { rows: [user] } = await pool.query(`
-      SELECT u.id, u.username, u.display_name, u.phone
+      SELECT u.id, u.username, u.display_name, u.phone, u.email, u.email_verified_at
       FROM user_sessions s JOIN users u ON u.id = s.user_id
       WHERE s.token_hash = $1 AND s.expires_at > NOW()
     `, [hashToken(token)]);

@@ -1,7 +1,7 @@
 import { randomInt } from "node:crypto";
 import { Router } from "express";
 import { pool } from "../config/database.js";
-import { sendMetaWhatsappTextReply } from "../services/chatbot.service.js";
+import { normalizeEmail, sendEmailCode } from "../services/email.service.js";
 import {
   clearSessionCookie, createSession, hashPassword, hashToken, isValidPassword, normalizeDisplayName,
   normalizePhone, normalizeUsername, publicUser, readSessionToken, requireAuth, setSessionCookie, verifyPassword,
@@ -63,15 +63,19 @@ router.post("/login", loginRateLimiter, async (req, res) => {
     return fail(res, 429, "Terlalu banyak percobaan gagal. Coba lagi dalam 15 menit.");
   }
 
-  const { rows: [user] } = await pool.query("SELECT id, username, display_name, phone, password_hash FROM users WHERE username = $1", [username]);
-  if (!(await verifyPassword(password, user?.password_hash))) {
+  // A concurrent reset must revoke this login too, or make it verify the new password.
+  const login = await transaction(async client => {
+    const { rows: [user] } = await client.query("SELECT id, username, display_name, phone, email, email_verified_at, password_hash FROM users WHERE username=$1 FOR UPDATE", [username]);
+    if (!await verifyPassword(password, user?.password_hash)) return null;
+    return { user, token: await createSession(client, user.id) };
+  });
+  if (!login) {
     recordFailure(username);
     return fail(res, 401, "Username atau password salah.");
   }
-
   failures.delete(username);
-  setSessionCookie(res, await createSession(pool, user.id));
-  return res.json({ success: true, data: publicUser(user) });
+  setSessionCookie(res, login.token);
+  return res.json({ success: true, data: publicUser(login.user) });
 });
 
 router.post("/logout", async (req, res) => {
@@ -81,105 +85,149 @@ router.post("/logout", async (req, res) => {
   return res.json({ success: true, data: null });
 });
 
-const otpTtlMinutes = 10;
-const otpMaxAttempts = 5;
-const otpResendSeconds = 60;
-const otpMaxPerHour = 5;
-const forgotReply = "Kalau username itu punya nomor WhatsApp terdaftar, kode OTP sudah dikirim ke sana.";
+const invalidCode = "Kode salah atau sudah kedaluwarsa. Minta kode baru.";
+const forgotReply = "Jika email terdaftar dan terverifikasi, kode pemulihan akan dikirim.";
 
-async function sendOtpViaWhatsapp({ phone, code, username }) {
-  const text = `Kode pemulihan akun kasir Toko Indo Telur: ${code}\nBerlaku ${otpTtlMinutes} menit. Jangan berikan kode ini kepada siapa pun.`;
-  const result = await sendMetaWhatsappTextReply({ to: phone, text });
-  if (result.sent) return;
-  if (result.reason === "whatsapp_credentials_not_configured" && process.env.NODE_ENV !== "production") {
-    // Development only: WhatsApp is not set up, so the owner reads the code from the backend terminal.
-    console.log(`[OTP pengembangan] WhatsApp belum dikonfigurasi. Kode untuk ${username}: ${code}`);
-    return;
-  }
-  console.error("OTP WhatsApp gagal dikirim:", result.reason);
-}
-
-let sendOtp = sendOtpViaWhatsapp;
-export function setOtpSenderForTest(sender) {
-  sendOtp = sender ?? sendOtpViaWhatsapp;
-}
-
-router.post("/forgot", forgotRateLimiter, async (req, res) => {
-  const username = normalizeUsername(req.body?.username);
-  if (!username) return fail(res, 400, "Isi username akun.");
-  // Same answer whether or not the account exists, so this form cannot be used to discover usernames.
-  res.json({ success: true, data: { message: forgotReply, resendAfterSeconds: otpResendSeconds } });
-
-  const { rows: [user] } = await pool.query(`
-    SELECT u.id, u.username, u.phone,
-      COUNT(r.id) FILTER (WHERE r.created_at > NOW() - INTERVAL '1 hour') AS last_hour,
-      MAX(r.created_at) > NOW() - make_interval(secs => $2) AS too_soon
-    FROM users u LEFT JOIN password_reset_codes r ON r.user_id = u.id
-    WHERE u.username = $1 AND u.phone IS NOT NULL
-    GROUP BY u.id
-  `, [username, otpResendSeconds]);
-  if (!user || user.too_soon || Number(user.last_hour) >= otpMaxPerHour) return;
-
-  const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
+async function transaction(action) {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    await client.query("UPDATE password_reset_codes SET used_at = NOW() WHERE user_id = $1 AND used_at IS NULL", [user.id]);
-    await client.query(
-      "INSERT INTO password_reset_codes (user_id, code_hash, expires_at) VALUES ($1, $2, NOW() + make_interval(mins => $3))",
-      [user.id, await hashPassword(code), otpTtlMinutes],
-    );
+    const result = await action(client);
     await client.query("COMMIT");
-  } catch (error) {
-    await client.query("ROLLBACK");
-    console.error("OTP gagal dibuat:", error.message);
-    return;
-  } finally {
-    client.release();
-  }
-  await sendOtp({ phone: user.phone, code, username: user.username }).catch((error) => console.error("OTP gagal dikirim:", error.message));
-});
-
-router.post("/reset", resetRateLimiter, async (req, res) => {
-  const username = normalizeUsername(req.body?.username);
-  const code = typeof req.body?.code === "string" ? req.body.code.trim() : "";
-  const newPassword = req.body?.newPassword;
-  if (!username || !/^\d{6}$/.test(code)) return fail(res, 400, "Masukkan kode 6 digit dari WhatsApp.");
-  if (!isValidPassword(newPassword)) return fail(res, 400, "Password baru minimal 8 karakter.");
-  const invalid = "Kode salah atau sudah kedaluwarsa. Minta kode baru.";
-
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
-    // Row lock so two parallel guesses cannot both slip under the attempt limit.
-    const { rows: [reset] } = await client.query(`
-      SELECT r.id, r.user_id, r.code_hash, r.attempts
-      FROM password_reset_codes r JOIN users u ON u.id = r.user_id
-      WHERE u.username = $1 AND r.used_at IS NULL AND r.expires_at > NOW()
-      ORDER BY r.created_at DESC LIMIT 1
-      FOR UPDATE OF r
-    `, [username]);
-    if (!reset || reset.attempts >= otpMaxAttempts) {
-      await client.query("COMMIT");
-      return fail(res, 400, invalid);
-    }
-    if (!(await verifyPassword(code, reset.code_hash))) {
-      await client.query("UPDATE password_reset_codes SET attempts = attempts + 1 WHERE id = $1", [reset.id]);
-      await client.query("COMMIT");
-      return fail(res, 400, invalid);
-    }
-    await client.query("UPDATE users SET password_hash = $2 WHERE id = $1", [reset.user_id, await hashPassword(newPassword)]);
-    await client.query("UPDATE password_reset_codes SET used_at = NOW() WHERE user_id = $1 AND used_at IS NULL", [reset.user_id]);
-    await client.query("DELETE FROM user_sessions WHERE user_id = $1", [reset.user_id]);
-    await client.query("COMMIT");
+    return result;
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;
   } finally {
     client.release();
   }
+}
+
+// Callers hold the user's row lock throughout issuance and verification.
+// Only these two internal table names participate in challenge queries.
+function challengeTable(purpose) {
+  return purpose === "reset" ? "password_reset_codes" : "email_verification_codes";
+}
+
+async function issue(client, purpose, userId, email) {
+  const table = challengeTable(purpose);
+  const { rows: [limits] } = await client.query(`
+    SELECT count(*) AS total, max(created_at) > now() - interval '60 seconds' AS cooldown
+    FROM ${table} WHERE user_id = $1 AND created_at > now() - interval '1 hour'`, [userId]);
+  if (limits.cooldown || Number(limits.total) >= 5) return null;
+  await client.query(`UPDATE ${table} SET used_at = now() WHERE user_id=$1 AND used_at IS NULL`, [userId]);
+  const code = String(randomInt(1_000_000)).padStart(6, "0");
+  const fields = purpose === "reset" ? "" : ",email";
+  const values = purpose === "reset" ? "" : ",$3";
+  const params = [userId, await hashPassword(code)];
+  if (purpose !== "reset") params.push(email);
+  const { rows: [row] } = await client.query(`INSERT INTO ${table} (user_id,code_hash,expires_at${fields})
+    VALUES ($1,$2,now()+interval '10 minutes'${values}) RETURNING id`, params);
+  return { id: row.id, purpose, code, email };
+}
+
+async function deliver(challenge) {
+  try {
+    await sendEmailCode(challenge);
+    return true;
+  } catch {
+    await pool.query(`UPDATE ${challengeTable(challenge.purpose)} SET used_at=now() WHERE id=$1`, [challenge.id]);
+    console.error("Pengiriman kode email gagal.");
+    return false;
+  }
+}
+
+async function consume(client, purpose, userId, email, code) {
+  const table = challengeTable(purpose);
+  const params = [userId];
+  if (purpose !== "reset") params.push(email);
+  const { rows: [row] } = await client.query(`SELECT id,code_hash FROM ${table} WHERE user_id=$1
+    AND used_at IS NULL AND expires_at>clock_timestamp() AND attempts<5 ${purpose === "reset" ? "" : "AND email=$2"}
+    ORDER BY id DESC LIMIT 1 FOR UPDATE`, params);
+  const matches = await verifyPassword(code, row?.code_hash);
+  if (!row) return false;
+  await client.query(matches ? `UPDATE ${table} SET used_at=now() WHERE id=$1`
+    : `UPDATE ${table} SET attempts=attempts+1 WHERE id=$1`, [row.id]);
+  return matches;
+}
+
+router.post("/forgot", forgotRateLimiter, async (req, res) => {
+  const email = normalizeEmail(req.body?.email);
+  if (!email) return fail(res, 400, "Masukkan alamat email yang valid.");
+  res.json({ success: true, data: { message: forgotReply, resendAfterSeconds: 60 } });
+  try {
+    const challenge = await transaction(async client => {
+      const { rows: [user] } = await client.query("SELECT id FROM users WHERE email=$1 AND email_verified_at IS NOT NULL FOR UPDATE", [email]);
+      return user && issue(client, "reset", user.id, email);
+    });
+    if (challenge) await deliver(challenge);
+  } catch { console.error("Permintaan pemulihan email gagal diproses."); }
+});
+
+router.post("/reset", resetRateLimiter, async (req, res) => {
+  const { code, newPassword } = req.body ?? {};
+  const email = normalizeEmail(req.body?.email);
+  if (!email || typeof code !== "string" || !/^\d{6}$/.test(code)) return fail(res, 400, invalidCode);
+  if (!isValidPassword(newPassword)) return fail(res, 400, "Password baru harus 8–128 karakter.");
+  const username = await transaction(async client => {
+    const { rows: [user] } = await client.query("SELECT id,username FROM users WHERE email=$1 AND email_verified_at IS NOT NULL FOR UPDATE", [email]);
+    if (!await consume(client, "reset", user?.id ?? null, email, code)) return null;
+    await client.query("UPDATE users SET password_hash=$2 WHERE id=$1", [user.id, await hashPassword(newPassword)]);
+    await client.query("DELETE FROM user_sessions WHERE user_id=$1", [user.id]);
+    await client.query("UPDATE email_verification_codes SET used_at=now() WHERE user_id=$1 AND used_at IS NULL", [user.id]);
+    return user.username;
+  });
+  if (!username) return fail(res, 400, invalidCode);
   failures.delete(username);
   return res.json({ success: true, data: null });
+});
+
+router.post("/email/request", requireAuth, forgotRateLimiter, async (req, res) => {
+  const email = normalizeEmail(req.body?.email);
+  if (!email) return fail(res, 400, "Masukkan alamat email yang valid.");
+  const result = await transaction(async client => {
+    const { rows: [user] } = await client.query("SELECT password_hash FROM users WHERE id=$1 FOR UPDATE", [req.user.id]);
+    if (!await verifyPassword(req.body.currentPassword, user.password_hash)) return { status: 403, message: "Password saat ini salah." };
+    if ((await client.query("SELECT 1 FROM users WHERE email=$1 AND id<>$2", [email, req.user.id])).rowCount)
+      return { status: 409, message: "Email tidak tersedia." };
+    const challenge = await issue(client, "verify", req.user.id, email);
+    return challenge ? { challenge } : { status: 429, message: "Tunggu sebelum meminta kode lagi (maksimal 5 per jam)." };
+  });
+  if (!result.challenge) return fail(res, result.status, result.message);
+  if (!await deliver(result.challenge)) return fail(res, 503, "Email belum dapat dikirim. Coba lagi nanti.");
+  return res.json({ success: true, data: { resendAfterSeconds: 60 } });
+});
+
+router.post("/email/verify", requireAuth, resetRateLimiter, async (req, res) => {
+  const email = normalizeEmail(req.body?.email);
+  const code = req.body?.code;
+  if (!email || typeof code !== "string" || !/^\d{6}$/.test(code)) return fail(res, 400, invalidCode);
+  try {
+    const user = await transaction(async client => {
+      await client.query("SELECT id FROM users WHERE id=$1 FOR UPDATE", [req.user.id]);
+      if (!await consume(client, "verify", req.user.id, email, code)) return null;
+      const { rows: [updated] } = await client.query("UPDATE users SET email=$2,email_verified_at=now() WHERE id=$1 RETURNING id,username,display_name,phone,email,email_verified_at", [req.user.id, email]);
+      await client.query("UPDATE password_reset_codes SET used_at=now() WHERE user_id=$1 AND used_at IS NULL", [req.user.id]);
+      return publicUser(updated);
+    });
+    return user ? res.json({ success: true, data: user }) : fail(res, 400, invalidCode);
+  } catch (error) {
+    if (error.constraint === "users_email_unique") return fail(res, 409, "Email tidak tersedia.");
+    throw error;
+  }
+});
+
+router.delete("/email", requireAuth, resetRateLimiter, async (req, res) => {
+  const user = await transaction(async client => {
+    const { rows: [account] } = await client.query("SELECT password_hash FROM users WHERE id=$1 FOR UPDATE", [req.user.id]);
+    if (!account || !await verifyPassword(req.body?.currentPassword, account.password_hash)) return null;
+    await client.query("UPDATE password_reset_codes SET used_at=now() WHERE user_id=$1 AND used_at IS NULL", [req.user.id]);
+    await client.query("UPDATE email_verification_codes SET used_at=now() WHERE user_id=$1 AND used_at IS NULL", [req.user.id]);
+    const { rows: [updated] } = await client.query("UPDATE users SET email=NULL,email_verified_at=NULL WHERE id=$1 RETURNING id,username,display_name,phone,email,email_verified_at", [req.user.id]);
+    return publicUser(updated);
+  });
+  if (!user) return fail(res, 403, "Password saat ini salah.");
+  return res.json({ success: true, data: user });
 });
 
 router.get("/me", requireAuth, (req, res) => res.json({ success: true, data: req.user }));
@@ -195,7 +243,7 @@ router.put("/account", requireAuth, async (req, res) => {
   try {
     const { rows: [user] } = await pool.query(`
       UPDATE users SET username = $2, display_name = $3, phone = CASE WHEN $5 THEN $4 ELSE phone END
-      WHERE id = $1 RETURNING id, username, display_name, phone
+      WHERE id = $1 RETURNING id, username, display_name, phone, email, email_verified_at
     `, [req.user.id, username, displayName, phone, changesPhone]);
     return res.json({ success: true, data: publicUser(user) });
   } catch (error) {
