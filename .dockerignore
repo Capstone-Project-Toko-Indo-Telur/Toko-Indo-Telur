@@ -1,0 +1,26 @@
+# Only send the web and API build inputs to Docker.
+**
+!frontend/
+frontend/**
+!frontend/package.json
+!frontend/package-lock.json
+!frontend/index.html
+!frontend/vite.config.js
+!frontend/public/
+!frontend/public/**
+!frontend/src/
+!frontend/src/**
+!backend/
+backend/**
+!backend/package.json
+!backend/package-lock.json
+!backend/src/
+!backend/src/**
+!backend/scripts/
+backend/scripts/**
+!backend/scripts/run-migrations.js
+**/.env
+**/.env.*
+**/node_modules
+**/*.pem
+**/*.key
