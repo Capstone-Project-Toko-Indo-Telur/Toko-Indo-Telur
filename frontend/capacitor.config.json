@@ -1,0 +1,6 @@
+{
+  "appId": "id.indotelur.kasir.lokal",
+  "appName": "Kasir Indo Telur",
+  "webDir": "dist",
+  "loggingBehavior": "none"
+}

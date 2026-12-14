@@ -1,5 +1,6 @@
 ﻿import { useEffect, useState } from 'react'
 import './App.css'
+import { apiFetch } from './apiFetch.js'
 
 const emptyProduct = { name: '', sku: '', price: '', unit: 'pcs', description: '', is_active: true }
 const rupiah = new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 2, minimumFractionDigits: 0 })
@@ -11,7 +12,7 @@ function focusProductName(input) {
 async function productRequest(path = '', options) {
   let response
   try {
-    response = await fetch('/api/products' + path, options)
+    response = await apiFetch('/api/products' + path, options)
   } catch (error) {
     if (error.name === 'AbortError') throw error
     throw new Error('API produk tidak dapat dijangkau. Pastikan backend berjalan.')

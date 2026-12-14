@@ -1,3 +1,5 @@
+import { apiFetch } from './apiFetch.js'
+
 const queueKey = 'indo-telur-receipt-queue-v1'
 export const unauthorizedEvent = 'indo-telur:unauthorized'
 const defaultSyncLock = { activePromise: null }
@@ -9,7 +11,7 @@ export function dashboardRequest(path = '', method = 'GET', body, signal) {
 export async function apiRequest(url, method = 'GET', body, signal) {
   let response
   try {
-    response = await fetch(url, {
+    response = await apiFetch(url, {
       method,
       signal,
       headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },

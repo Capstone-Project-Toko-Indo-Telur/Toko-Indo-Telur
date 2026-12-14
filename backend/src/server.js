@@ -2,6 +2,8 @@
 import "dotenv/config";
 import express from "express";
 import cors from "cors";
+import { fileURLToPath } from "node:url";
+import { accessSync } from "node:fs";
 import { pool } from "./config/database.js";
 import productRoutes from "./routes/products.routes.js";
 import dashboardRoutes from "./routes/dashboard.routes.js";
@@ -37,10 +39,48 @@ app.use((_req, res, next) => {
   next();
 });
 
-app.use(cors({
-  origin: process.env.FRONTEND_URL || "http://localhost:5173",
-}));
+// Serve only Vite's web build. The repository-level dist/ may contain private APKs.
+if (process.env.SERVE_FRONTEND === "true") {
+  const web = fileURLToPath(new URL("../../frontend/dist/", import.meta.url));
+  const index = web + "index.html";
+  accessSync(index);
+  const webHeaders = (res) => {
+    res.set("Content-Security-Policy", [
+      "default-src 'self'", "object-src 'none'", "base-uri 'none'", "frame-ancestors 'none'",
+      "form-action 'self'", "img-src 'self' data: blob:", "style-src 'self' 'unsafe-inline'",
+    ].join("; "));
+    res.set("Cache-Control", "no-cache");
+  };
+  app.get(["/", "/index.html", "/produk", "/nota-baru"], (_req, res) => {
+    webHeaders(res);
+    res.sendFile(index);
+  });
+  app.get("/service-worker.js", (_req, res) => {
+    webHeaders(res);
+    res.sendFile(web + "service-worker.js");
+  });
+  app.use("/assets", express.static(web + "assets", { immutable: true, maxAge: "1y", index: false }));
+}
+
+const frontendOrigin = new URL(process.env.FRONTEND_URL || "http://localhost:5173").origin;
+app.use(cors({ origin: frontendOrigin }));
+app.use("/api", (_req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  next();
+});
 app.use("/api", apiRateLimiter);
+
+// Only browser requests to session-based routes. Native Android sends no Origin.
+app.use(["/api/auth", "/api/dashboard", "/api/products"], (req, res, next) => {
+  if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return next();
+  const origin = req.get("Origin");
+  const site = req.get("Sec-Fetch-Site");
+  if (origin === frontendOrigin || site === "same-origin") return next();
+  if (site === "cross-site" || (origin && origin !== req.protocol + "://" + req.get("host"))) {
+    return res.status(403).json({ success: false, message: "Asal permintaan tidak diizinkan." });
+  }
+  next();
+});
 
 function captureWebhookRawBody(req, _res, buf) {
   if (req.originalUrl && req.originalUrl.split("?")[0] === "/api/chatbot/webhook") {
@@ -136,7 +176,7 @@ app.use((error, req, res, next) => {
 export { app };
 
 if (/[\\/]src[\\/]server\.js$/.test(process.argv[1] ?? "")) {
-  app.listen(PORT, () => {
-    console.log(`Server berjalan di http://localhost:${PORT}`);
+  app.listen(PORT, process.env.BIND_HOST || undefined, () => {
+    console.log(`Server berjalan di port ${PORT}`);
   });
 }

@@ -1,12 +1,15 @@
 import RecoveryEmail from './RecoveryEmail.jsx'
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import BluetoothPrint from './BluetoothPrint.jsx'
+import { guestRequest, guestBackupVersion, productIcons } from './guestStore.js'
+import { Capacitor, registerPlugin } from '@capacitor/core'
+import { Fragment, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import './ReceiptPage.css'
 import { Pagination, usePagination } from './Pagination.jsx'
 import { ProfileAvatar, ProfileDialog, readDashboardProfile, saveDashboardProfile } from './DashboardProfile.jsx'
 import {
   apiRequest,
-  dashboardRequest,
+  dashboardRequest as serverRequest,
   readReceiptQueue,
   removeReceiptQueueEntry,
   saveReceiptQueue,
@@ -120,7 +123,17 @@ function OperationToast({ notification, dismiss }) {
   return notification.dialog ? createPortal(toast, notification.dialog) : toast
 }
 
-function downloadFile(name, blob) {
+const device = registerPlugin('KasirDevice')
+async function downloadFile(name, blob) {
+  if (Capacitor.isNativePlatform()) {
+    const content = await new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(reader.result.split(',')[1])
+      reader.onerror = () => reject(reader.error)
+      reader.readAsDataURL(blob)
+    })
+    return device.saveFile({ name, type: blob.type.split(';')[0], content })
+  }
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
@@ -168,7 +181,7 @@ function downloadCsv(name, rows) {
     const safeField = /^[\s]*[=+@-]|^[\t\r\n]/.test(field) ? "'" + field : field
     return '"' + safeField.replaceAll('"', '""') + '"'
   }).join(',')).join('\r\n')
-  downloadFile(name, new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }))
+  return downloadFile(name, new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }))
 }
 
 const historyPeriods = [
@@ -181,7 +194,8 @@ const historyPeriods = [
 const shortHistoryDate = new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Makassar' })
 const longHistoryDate = new Intl.DateTimeFormat('id-ID', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Asia/Makassar' })
 
-function ReceiptHistory({ receipts, openReceipt, exportReport, busy, exporting }) {
+function ReceiptHistory({ receipts, openReceipt, exportReport, busy, exporting, guest }) {
+  const storageLabel = guest ? 'Disimpan' : 'Sinkron'
   const [query, setQuery] = useState('')
   const [date, setDate] = useState('')
   const [period, setPeriod] = useState('all')
@@ -201,7 +215,7 @@ function ReceiptHistory({ receipts, openReceipt, exportReport, busy, exporting }
   function exportHistory(format) {
     return exportReport(format, {
       title: 'Riwayat nota', filename: 'riwayat-nota', scope: date || historyPeriods.find(([key]) => key === period)[1],
-      headers: ['Nomor', 'Pelanggan', 'Alamat', 'Tanggal', 'Waktu', 'Total (Rp)', 'Status', 'Sinkron'],
+      headers: ['Nomor', 'Pelanggan', 'Alamat', 'Tanggal', 'Waktu', 'Total (Rp)', 'Status', storageLabel],
       amountColumn: 5, dateColumn: 3,
       rows: visible.map((receipt) => [receipt.number, receipt.customer.name, receipt.customer.address || receipt.customer.area,
         receipt.date, receipt.time.replace('.', ':'), receipt.total, historyStatuses[receipt.status], syncLabel(receipt)]),
@@ -232,7 +246,7 @@ function ReceiptHistory({ receipts, openReceipt, exportReport, busy, exporting }
       <p className="nota-history-summary" role="status">{visible.length} nota · total <strong>{money(total)}</strong></p>
       <div className="nota-order-panel nota-history-table" id="nota-history-list">
         <table aria-label="Riwayat nota">
-          <thead><tr>{['Nomor', 'Pelanggan', 'Waktu', 'Total', 'Status', 'Sinkron'].map((label) => <th key={label} scope="col">{label}</th>)}</tr></thead>
+          <thead><tr>{['Nomor', 'Pelanggan', 'Waktu', 'Total', 'Status', storageLabel].map((label) => <th key={label} scope="col">{label}</th>)}</tr></thead>
           <tbody>
             {historyPage.entries.map((receipt) => {
               const dateLabel = receipt.date === today ? 'Hari ini' : receipt.date === yesterday ? 'Kemarin' : formatReceiptDate(receipt.date)
@@ -314,7 +328,7 @@ function tabBarHole(width, height, x0 = 0, flare = 16, round = 16) {
     ` H ${x(width - round)} A ${round} ${round} 0 0 0 ${x(width)} ${height - round} V ${flare} A ${flare} ${flare} 0 0 1 ${x(width + flare)} 0 Z`
 }
 
-function Sidebar({ view, setView, pendingCount, profile, editProfile, signOut }) {
+function Sidebar({ view, setView, pendingCount, profile, editProfile, signOut, guest }) {
   // Phone only: the bottom tab bar keeps four main menus; the rest open from "Lainnya".
   // 'closing' keeps the sheet mounted until its exit animation ends.
   const [moreState, setMoreState] = useState('closed')
@@ -341,7 +355,7 @@ function Sidebar({ view, setView, pendingCount, profile, editProfile, signOut })
   const menus = [
     ['new', 'receipt', 'Nota baru'], ['history', 'history', 'Riwayat'], ['finance', 'ledger', 'Catatan keuangan', 'Keuangan'],
     ['products', 'box', 'Produk'], ['customers', 'shop', 'Pelanggan'],
-    ['backup', 'archive', 'Backup'], ['sync', 'sync', 'Sinkron'], ['account', 'person', 'Akun'],
+    ['backup', 'archive', 'Backup'], ...(guest ? [] : [['sync', 'sync', 'Sinkron'], ['account', 'person', 'Akun']]),
   ]
   const syncCount = pendingCount > 0 && <span className="nota-count">{pendingCount}</span>
 
@@ -404,8 +418,9 @@ function Sidebar({ view, setView, pendingCount, profile, editProfile, signOut })
   )
 }
 
-export default function ReceiptPage({ initialView = 'new', account, setAccount, signOut }) {
-  const [localProfile, setProfile] = useState(readDashboardProfile)
+export default function ReceiptPage({ initialView = 'new', account, setAccount, signOut, guest = false }) {
+  const dashboardRequest = guest ? guestRequest : serverRequest
+  const [localProfile, setProfile] = useState(() => readDashboardProfile(guest))
   // The name belongs to the login account; photo and store titles stay per device.
   const profile = { ...localProfile, name: account.displayName }
   const [editingProfile, setEditingProfile] = useState(false)
@@ -420,7 +435,7 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
   const [quantities, setQuantities] = useState({})
   const [savedReceipts, setReceipts] = useState([])
   const [incomeEntries, setIncomeEntries] = useState([])
-  const [queue, setQueue] = useState(readReceiptQueue)
+  const [queue, setQueue] = useState(() => guest ? [] : readReceiptQueue())
   const queueRef = useRef(queue)
   const [receiptNumber, setReceiptNumber] = useState(null)
   const [editingDraft, setEditingDraft] = useState(null)
@@ -479,12 +494,13 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
   }
 
   function saveProfile(values) {
-    saveDashboardProfile(values)
+    saveDashboardProfile(values, guest)
     setProfile(values)
     notify('success', 'Pengaturan profil disimpan.')
   }
 
   function updateQueue(entries) {
+    if (guest) return
     saveReceiptQueue(entries)
     queueRef.current = entries
     setQueue(entries)
@@ -518,6 +534,7 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
     setLastBackup(data.lastBackup ? formatBackupDate(new Date(data.lastBackup)) : 'Belum ada backup')
     setLastSync(data.lastSync ? formatBackupDate(new Date(data.lastSync)) : '')
     setLoadError('')
+    if (guest) return
     const sentIds = new Set(data.receipts.map((receipt) => receipt.clientId))
     const remaining = queueRef.current.filter(({ payload }) => !sentIds.has(payload.clientId))
     if (remaining.length !== queueRef.current.length) updateQueue(remaining)
@@ -529,10 +546,15 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
     }
   }
 
+  function loadSnapshot(signal) {
+    if (guest) return guestRequest()
+    const timeout = AbortSignal.timeout(6000)
+    return serverRequest('', 'GET', undefined, signal ? AbortSignal.any([signal, timeout]) : timeout)
+  }
+
   async function refresh(signal) {
     try {
-      const timeout = AbortSignal.timeout(6000)
-      const data = await dashboardRequest('', 'GET', undefined, signal ? AbortSignal.any([signal, timeout]) : timeout)
+      const data = await loadSnapshot(signal)
       if (!signal?.aborted) {
         await applySnapshot(data)
         return data
@@ -540,6 +562,7 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
     } catch (error) {
       if (signal?.aborted) return
       setLoadError(error.message)
+      if (guest) return
       if (!catalogLoaded.current) {
         const cached = await readOfflineCatalog().catch(() => null)
         if (!signal?.aborted && !catalogLoaded.current && cached) {
@@ -556,6 +579,7 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
   }
 
   async function syncQueueEntries({ includeFailed = true, automatic = false } = {}) {
+    if (guest) return
     const hasPending = queueRef.current.some((entry) => includeFailed || !entry?.receipt?.failed)
     if (!hasPending) return
     await mutate(async () => {
@@ -587,12 +611,14 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
     }
   }
 
+  const loadDashboard = useEffectEvent(refreshAndSync)
   useEffect(() => {
     const controller = new AbortController()
-    void refreshAndSync(controller.signal)
+    void loadDashboard(controller.signal)
+    if (guest) return () => controller.abort()
     function online() {
       setIsOnline(true)
-      void refreshAndSync(controller.signal)
+      void loadDashboard(controller.signal)
     }
     function offline() {
       setIsOnline(false)
@@ -604,7 +630,7 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
       window.removeEventListener('online', online)
       window.removeEventListener('offline', offline)
     }
-  }, [])
+  }, [guest])
 
   const receipts = [
     ...queue.filter(({ payload }) => !savedReceipts.some((receipt) => receipt.clientId === payload.clientId)).map(({ receipt }) => receipt),
@@ -697,7 +723,7 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
     if (!receipt.local) {
       let snapshot
       try {
-        snapshot = await dashboardRequest('', 'GET', undefined, AbortSignal.timeout(6000))
+        snapshot = await loadSnapshot()
       } catch {
         // The draft can still be opened with the last loaded catalog.
       }
@@ -780,6 +806,14 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
       const payload = {
         clientId, customerId: customer.id, status: saveAs, createdAt: reviewingQueued?.payload.createdAt ?? now.toISOString(), items,
       }
+      if (guest) {
+        const saved = await dashboardRequest('/receipts', 'POST', payload)
+        await refresh()
+        openView(saveAs === 'ready' ? 'history' : 'new')
+        if (saveAs === 'ready') showReceipt(saved.number)
+        notify('success', 'Nota tamu tersimpan di perangkat.', saved.number)
+        return
+      }
       const receipt = {
         number: reviewingQueued?.receipt.number ?? 'Lokal-' + clientId.slice(0, 8),
         date: reviewingQueued?.receipt.date ?? historyDate(), time: reviewingQueued?.receipt.time ?? formatTime(now),
@@ -797,6 +831,7 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
       try {
         saved = await dashboardRequest('/receipts', 'POST', payload, AbortSignal.timeout(10000))
       } catch (error) {
+        if (error.status === 401) return // Keep the pending receipt for sync after sign-in.
         if (!error.offline) {
           const nextQueue = reviewingQueued
             ? upsertReceiptQueueEntry(queueRef.current, {
@@ -835,8 +870,9 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
 
   async function exportBackup() {
     return mutate(async () => {
-      const data = await dashboardRequest('/backup', 'POST')
-      downloadFile('backup-indo-telur-' + historyDate() + '.json', new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }))
+      const data = guest ? await guestRequest('/backup') : await serverRequest('/backup', 'POST')
+      await downloadFile((guest ? 'backup-tamu-' : 'backup-indo-telur-') + historyDate() + '.json', new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }))
+      if (guest) await guestRequest('/backup', 'POST', { createdAt: data.createdAt })
       setLastBackup(formatBackupDate(new Date(data.createdAt)))
       notify('success', 'Backup berhasil dibuat.', 'File JSON siap diunduh.')
     }, 'Backup gagal dibuat.', 'backup')
@@ -851,9 +887,9 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
       try {
         if (format === 'xlsx') {
           const { createReportWorkbook } = await import('./reportWorkbook.js')
-          downloadFile(filename, await createReportWorkbook(report, exportedOn))
+          await downloadFile(filename, await createReportWorkbook(report, exportedOn))
         } else {
-          downloadCsv(filename, [report.headers, ...report.rows])
+          await downloadCsv(filename, [report.headers, ...report.rows])
         }
         notify('success', 'Laporan siap diunduh.', filename)
       } finally {
@@ -864,7 +900,8 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
 
   async function restoreBackup(data, filename) {
     if (!await askConfirmation('Pulihkan backup dari ' + filename + '?',
-      'Menggunakan file backup akan mengosongkan database dan menggantinya dengan file backup, apakah anda yakin?')) return
+      guest ? 'Isi cadangan ini akan menggantikan seluruh data tamu di perangkat ini. Lanjutkan?' :
+        'Menggunakan file backup akan mengosongkan database dan menggantinya dengan file backup, apakah anda yakin?')) return
     return mutate(async () => {
       if (queueRef.current.length) throw new Error('Selesaikan antrean sinkron sebelum memulihkan backup.')
       await applySnapshot(await dashboardRequest('/restore?replace=true', 'POST', data))
@@ -939,19 +976,20 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
         confirmation.resolve(accepted)
       }} />}
       {notification && <OperationToast notification={notification} dismiss={setNotification} />}
-      <Sidebar view={view} setView={(nextView) => leaveReceipt(() => openView(nextView))}
+      <Sidebar guest={guest} view={view} setView={(nextView) => leaveReceipt(() => openView(nextView))}
         pendingCount={pendingCount} profile={profile} editProfile={() => setEditingProfile(true)} signOut={() => leaveReceipt(signOut)} />
       {editingProfile && <ProfileDialog profile={profile} save={saveProfile} close={() => setEditingProfile(false)} />}
       <div className="nota-workspace">
         <header className="nota-topbar">
           <div className="nota-store-heading"><strong>{profile.storeName}</strong><div className="nota-date">{longHistoryDate.format(new Date())}</div></div>
           <div className="nota-account">
-            <span className={'nota-online' + (!isOnline || loadError ? ' nota-offline' : '')}><Icon name="wifi" /> {loading ? 'Memuat' : !isOnline || loadError ? 'Offline' : 'Online'}</span>          </div>
+            <span className={'nota-online' + (!guest && (!isOnline || loadError) ? ' nota-offline' : '')}><Icon name={guest ? 'person' : 'wifi'} /> {guest ? 'Tamu · Lokal' : loading ? 'Memuat' : !isOnline || loadError ? 'Offline' : 'Online'}</span></div>
         </header>
 
         <main className="nota-content">
           {loading && <p className="nota-message" role="status">Memuat data toko…</p>}
-          {!loading && (!isOnline || loadError) && <div className="nota-draft-stock-notice" role="status">
+          {guest && loadError && <p className="nota-message" role="alert">Data tamu gagal dibaca. {loadError}</p>}
+          {!guest && !loading && (!isOnline || loadError) && <div className="nota-draft-stock-notice" role="status">
             <Icon name="info" />
             <div>
               <strong>Mode offline</strong>
@@ -1069,7 +1107,7 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
           )}
 
           {view === 'history' && <>
-            <div hidden={Boolean(activeReceipt)}><ReceiptHistory receipts={receipts} openReceipt={openHistoryReceipt}
+            <div hidden={Boolean(activeReceipt)}><ReceiptHistory guest={guest} receipts={receipts} openReceipt={openHistoryReceipt}
               exportReport={exportReport} busy={busy} exporting={activeOperation === 'report'} /></div>
             {activeReceipt && <ReceiptDetail key={activeReceipt.number} receipt={activeReceipt} items={items} profile={profile}
               back={() => { setReceiptNumber(null); window.scrollTo(0, 0) }} updateStatus={updateReceiptStatus} busy={busy} notify={notify} />}
@@ -1084,10 +1122,10 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
               setNotice('Periksa barang dan jumlah sebelum menyimpan nota baru.')
             }} />}
           {view === 'finance' && <FinanceView receipts={savedReceipts} entries={incomeEntries} add={addIncome} remove={removeIncome}
-            busy={busy} offline={!isOnline || Boolean(loadError)} exportReport={exportReport} exporting={activeOperation === 'report'} />}
+            busy={busy} offline={!guest && (!isOnline || Boolean(loadError))} exportReport={exportReport} exporting={activeOperation === 'report'} />}
           {view === 'products' && <ProductsView items={availableItems} customUnits={customUnits} addUnit={addProductUnit}
             save={saveItem} archive={archiveItem} busy={busy} savingUnit={activeOperation === 'product-unit'} />}
-          {view === 'backup' && <BackupView items={items} customers={directory} receipts={savedReceipts} lastBackup={lastBackup}
+          {view === 'backup' && <BackupView guest={guest} items={items} customers={directory} receipts={savedReceipts} lastBackup={lastBackup}
             exportBackup={exportBackup} restore={restoreBackup} busy={busy} exporting={activeOperation === 'backup'} notify={notify} />}
           {view === 'sync' && <SyncView receipts={receipts} lastSync={lastSync} sync={syncReceipts} discard={discardReceipt} review={reviewQueuedReceipt}
             busy={busy} syncing={activeOperation === 'sync'} />}
@@ -1172,7 +1210,7 @@ function ConfirmDialog({ title, message, finish, cancelLabel = 'No', acceptLabel
   )
 }
 
-function BackupView({ items, customers, receipts, lastBackup, exportBackup, restore, busy, exporting, notify }) {
+function BackupView({ items, customers, receipts, lastBackup, exportBackup, restore, busy, exporting, notify, guest }) {
   async function importBackup(event) {
     const file = event.target.files[0]
     event.target.value = ''
@@ -1180,9 +1218,9 @@ function BackupView({ items, customers, receipts, lastBackup, exportBackup, rest
     let data
     try {
       data = JSON.parse(await file.text())
-      if (data?.version !== 2) throw new Error()
+      if (data?.version !== (guest ? guestBackupVersion : 2)) throw new Error()
     } catch {
-      notify('error', 'File backup tidak valid.', 'Pilih file JSON hasil ekspor dari aplikasi ini.')
+      notify('error', 'File backup tidak valid.', guest ? 'Pilih file JSON dari backup tamu.' : 'Pilih file JSON dari backup akun toko.')
       return
     }
     await restore(data, file.name)
@@ -1195,7 +1233,7 @@ function BackupView({ items, customers, receipts, lastBackup, exportBackup, rest
         <section className="nota-order-panel nota-backup-card">
           <span className="nota-maintenance-icon"><Icon name="archive" /></span>
           <h2>Simpan cadangan</h2>
-          <p>Produk, pelanggan, dan nota yang tersimpan di PostgreSQL dicadangkan ke satu file.</p>
+          <p>{guest ? 'Cadangkan produk, pelanggan, nota, dan pemasukan tamu di perangkat ini.' : 'Produk, pelanggan, dan nota yang tersimpan di PostgreSQL dicadangkan ke satu file.'}</p>
           <div className="nota-last-backup"><Icon name="shield" /> <span>Backup terakhir: <strong>{lastBackup}</strong></span></div>
           <dl className="nota-backup-counts">
             {[['Produk', items.filter((item) => !item.archived).length], ['Pelanggan', customers.length], ['Nota', receipts.length]].map(([label, count]) => <div key={label}><dt>{label}</dt><dd>{count}</dd></div>)}
@@ -1207,7 +1245,7 @@ function BackupView({ items, customers, receipts, lastBackup, exportBackup, rest
         <section className="nota-order-panel nota-backup-card">
           <span className="nota-maintenance-icon nota-restore-icon"><Icon name="upload" /></span>
           <h2>Pulihkan dari file</h2>
-          <p>Pilih file backup (.json) untuk mengganti data toko. Riwayat pergerakan stok lama akan terhapus. Akun tetap dapat digunakan.</p>
+          <p>{guest ? 'Pilih file backup tamu (.json) untuk mengganti data tamu di perangkat ini.' : 'Pilih file backup (.json) untuk mengganti data toko. Riwayat pergerakan stok lama akan terhapus. Akun tetap dapat digunakan.'}</p>
           <label className="nota-file-button"><input type="file" accept=".json,application/json" disabled={busy} onChange={importBackup} /><Icon name="file" /> Pilih file backup</label>
         </section>
       </div>
@@ -1226,6 +1264,7 @@ function syncStatus(receipt) {
 }
 
 function syncLabel(receipt) {
+  if (receipt.guest) return 'Tersimpan di perangkat'
   const status = syncStatus(receipt)
   return status === 'success' ? 'Tersinkron' : syncStatuses[status][0]
 }
@@ -1524,11 +1563,6 @@ function SyncView({ receipts, lastSync, sync, discard, review, busy, syncing }) 
 }
 
 const productUnits = ['rak', 'krat', 'butir', 'kg', 'karung', 'sak', 'dus', 'liter', 'pak', 'renceng', 'bal']
-const productIcons = [
-  ['egg', 'Telur'], ['grain', 'Beras'], ['oil', 'Minyak'],
-  ['candy', 'Gula'], ['bread', 'Tepung'], ['noodles', 'Mi instan'],
-  ['coffee', 'Kopi'], ['bottle', 'Minuman'], ['box', 'Lainnya'],
-]
 
 function UnitDropdown({ options, value, change, add, button }) {
   const root = useRef(null)
@@ -1982,12 +2016,17 @@ function ReceiptDetail({ receipt, items, profile, back, updateStatus, busy, noti
   const date = formatReceiptDate(receipt.date)
   const address = receipt.customer.address || receipt.customer.area
 
-  function printReceipt() {
+  function systemPrint() {
+    if (Capacitor.isNativePlatform()) return device.systemPrint().catch(error => notify('error', 'Cetak gagal.', error.message))
+    window.print()
+  }
+
+  const slip = text + '\nTanda tangan / stempel penerima\n\n\n\n\n____________________________'
+  function printFromBrowser() {
     if (!isAndroid) {
       window.print()
       return
     }
-    const slip = text + '\nTanda tangan / stempel penerima\n\n\n\n\n____________________________'
     window.location.href = 'intent://print?text=' + encodeURIComponent(slip)
       + '#Intent;scheme=billfinch;package=com.tinyfair.billfinch;end'
   }
@@ -2007,7 +2046,7 @@ function ReceiptDetail({ receipt, items, profile, back, updateStatus, busy, noti
       notify('success', 'Teks nota disalin.')
     } catch {
       try {
-        downloadFile(receipt.number + '.txt', new Blob([text], { type: 'text/plain;charset=utf-8' }))
+        await downloadFile(receipt.number + '.txt', new Blob([text], { type: 'text/plain;charset=utf-8' }))
         notify('success', 'Teks nota siap diunduh.')
       } catch {
         notify('error', 'Nota gagal dibagikan.')
@@ -2015,6 +2054,7 @@ function ReceiptDetail({ receipt, items, profile, back, updateStatus, busy, noti
     }
   }
 
+  const shareButton = <button className="nota-wide-button" onClick={shareReceipt}><Icon name="share" /> Bagikan</button>
   return (
     <div className="nota-detail-layout">
       <div className="nota-detail-content">
@@ -2033,11 +2073,15 @@ function ReceiptDetail({ receipt, items, profile, back, updateStatus, busy, noti
           </dl>
           <div className="nota-detail-total"><span>Total</span><strong>{money(receipt.total)}</strong></div>
         </section>
-        <div className="nota-detail-actions">
-          <button className="nota-primary nota-wide-button" onClick={printReceipt}><Icon name="print" /> {isAndroid ? 'Cetak langsung' : 'Cetak'}</button>
-          <button className="nota-wide-button" onClick={shareReceipt}><Icon name="share" /> Bagikan</button>
-        </div>
-        {isAndroid && <button className="nota-text-button" onClick={() => window.print()}>Cetak lewat browser</button>}
+        {Capacitor.getPlatform() === 'android' ?
+          <BluetoothPrint text={slip} guest={receipt.guest} notify={notify} systemPrint={systemPrint}>{shareButton}</BluetoothPrint> :
+          <>
+            <div className="nota-detail-actions">
+              <button className="nota-primary nota-wide-button" onClick={printFromBrowser}><Icon name="print" /> {isAndroid ? 'Cetak langsung' : 'Cetak'}</button>
+              {shareButton}
+            </div>
+            {isAndroid && <button className="nota-text-button" onClick={systemPrint}>Cetak lewat browser</button>}
+          </>}
         {!receipt.local && receipt.status !== 'delivered' && <section className="nota-order-panel nota-detail-status">
           <h2>Ubah status</h2>
           <div>

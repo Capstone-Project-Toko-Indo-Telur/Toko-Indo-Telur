@@ -1,9 +1,35 @@
 import { useEffect, useState } from 'react'
+import { Capacitor } from '@capacitor/core'
 import './AuthGate.css'
 import { apiRequest, unauthorizedEvent } from './dashboardApi.js'
 import { readDashboardProfile } from './DashboardProfile.jsx'
 
 const accountKey = 'indo-telur-account-v1'
+const logoutKey = 'indo-telur-logout-pending-v1'
+const guestSessionKey = 'indo-telur-guest-session-v1'
+const supportsGuest = Capacitor.getPlatform() === 'android' && Boolean(import.meta.env.VITE_ANDROID_API_ORIGIN)
+const guestAccount = { displayName: 'Tamu', username: 'tamu' }
+
+// An offline logout must block session recovery until the server clears its HttpOnly cookie.
+let logoutRequest
+function logoutPending() {
+  try {
+    return localStorage.getItem(logoutKey) === '1'
+  } catch {
+    return false
+  }
+}
+
+function finishLogout() {
+  if (!logoutRequest) {
+    logoutRequest = apiRequest('/api/auth/logout', 'POST', undefined, AbortSignal.timeout(10000))
+      .then(() => {
+        try { localStorage.removeItem(logoutKey) } catch { /* Storage disabled. */ }
+      })
+      .finally(() => { logoutRequest = undefined })
+  }
+  return logoutRequest
+}
 
 function readCachedAccount() {
   try {
@@ -33,7 +59,7 @@ function PasswordInput({ name, autoComplete, minLength }) {
   )
 }
 
-function LoginPage({ signIn, notice: initialNotice }) {
+function LoginPage({ signIn, enterGuest, notice: initialNotice }) {
   const [mode, setMode] = useState('login')
   const [email, setEmail] = useState('')
   const [username, setUsername] = useState('')
@@ -44,6 +70,19 @@ function LoginPage({ signIn, notice: initialNotice }) {
   const [now, setNow] = useState(() => Date.now())
   const { storeName } = readDashboardProfile()
   const resendWait = Math.max(0, Math.ceil((resendAt - now) / 1000))
+
+  useEffect(() => {
+    function retryLogout() {
+      if (!logoutPending()) return
+      finishLogout().then(
+        () => setNotice('Kamu sudah keluar.'),
+        () => setNotice('Kamu sudah keluar di perangkat ini. Sesi server akan ditutup saat tersambung kembali.'),
+      )
+    }
+    retryLogout()
+    window.addEventListener('online', retryLogout)
+    return () => window.removeEventListener('online', retryLogout)
+  }, [])
 
   useEffect(() => {
     if (resendAt <= Date.now()) return
@@ -73,7 +112,10 @@ function LoginPage({ signIn, notice: initialNotice }) {
   function login(event) {
     event.preventDefault()
     const password = new FormData(event.currentTarget).get('password')
-    run(async () => signIn(await apiRequest('/api/auth/login', 'POST', { username, password })))
+    run(async () => {
+      if (logoutPending() || logoutRequest) await finishLogout()
+      signIn(await apiRequest('/api/auth/login', 'POST', { username, password }))
+    })
   }
 
   function requestCode(event) {
@@ -105,7 +147,7 @@ function LoginPage({ signIn, notice: initialNotice }) {
   const usernameField = (
     <label>Username
       <input name="username" value={username} onChange={(event) => setUsername(event.target.value)}
-        autoComplete="username" autoCapitalize="none" spellCheck="false" required autoFocus={mode !== 'reset'} readOnly={mode === 'reset'} />
+        autoComplete="username" autoCapitalize="none" spellCheck="false" required autoFocus={!supportsGuest && mode !== 'reset'} readOnly={mode === 'reset'} />
     </label>
   )
 
@@ -127,6 +169,10 @@ function LoginPage({ signIn, notice: initialNotice }) {
             {error && <p className="login-error" role="alert">{error}</p>}
             <button className="login-submit" type="submit" disabled={busy} aria-busy={busy}>{busy ? 'Memeriksa…' : 'Masuk'}</button>
             <button className="login-link" type="button" onClick={() => go('forgot')}>Lupa password?</button>
+            {supportsGuest && <div className="login-guest">
+              <button type="button" disabled={busy} onClick={() => run(enterGuest)}>Masuk sebagai tamu</button>
+              <small>Tanpa internet. Data tamu hanya tersimpan di perangkat ini.</small>
+            </div>}
           </form>
         )}
         {mode === 'forgot' && (
@@ -166,13 +212,27 @@ function LoginPage({ signIn, notice: initialNotice }) {
   )
 }
 
+function initialSession() {
+  if (supportsGuest) {
+    try {
+      if (localStorage.getItem(guestSessionKey) === 'active') return { status: 'guest' }
+    } catch {
+      return { status: 'signed-out', notice: 'Penyimpanan perangkat tidak tersedia.' }
+    }
+    if (!readCachedAccount()) return { status: 'signed-out' }
+  }
+  return { status: logoutPending() ? 'signed-out' : 'checking' }
+}
+
 export default function AuthGate({ children }) {
-  const [state, setState] = useState({ status: 'checking' })
+  const [state, setState] = useState(initialSession)
 
   useEffect(() => {
+    if (state.status !== 'checking') return
     const controller = new AbortController()
     apiRequest('/api/auth/me', 'GET', undefined, controller.signal)
       .then((account) => {
+        if (controller.signal.aborted) return
         cacheAccount(account)
         setState({ status: 'signed-in', account })
       })
@@ -184,16 +244,30 @@ export default function AuthGate({ children }) {
         if (!error.offline) cacheAccount(null)
         setState({ status: 'signed-out', notice: error.offline ? 'Server kasir belum bisa dijangkau.' : '' })
       })
+    return () => controller.abort()
+  }, [state.status])
+
+  useEffect(() => {
+    if (state.status !== 'signed-in') return
     function expired() {
       cacheAccount(null)
       setState({ status: 'signed-out', notice: 'Sesi berakhir. Masuk lagi untuk melanjutkan.' })
     }
-    window.addEventListener(unauthorizedEvent, expired)
-    return () => {
-      controller.abort()
-      window.removeEventListener(unauthorizedEvent, expired)
+    function otherTab(event) {
+      if (event.key === logoutKey && event.newValue === '1') expired()
     }
-  }, [])
+    window.addEventListener(unauthorizedEvent, expired)
+    window.addEventListener('storage', otherTab)
+    return () => {
+      window.removeEventListener(unauthorizedEvent, expired)
+      window.removeEventListener('storage', otherTab)
+    }
+  }, [state.status])
+
+  function enterGuest() {
+    localStorage.setItem(guestSessionKey, 'active')
+    setState({ status: 'guest' })
+  }
 
   function signIn(account) {
     cacheAccount(account)
@@ -201,12 +275,24 @@ export default function AuthGate({ children }) {
   }
 
   async function signOut() {
-    await apiRequest('/api/auth/logout', 'POST').catch(() => null)
+    if (state.status === 'guest') {
+      localStorage.removeItem(guestSessionKey)
+      setState({ status: 'signed-out' })
+      return
+    }
     cacheAccount(null)
-    setState({ status: 'signed-out', notice: 'Kamu sudah keluar.' })
+    try {
+      localStorage.setItem(logoutKey, '1')
+      setState({ status: 'signed-out', notice: 'Menutup sesi…' })
+    } catch {
+      const notice = await finishLogout().then(() => 'Kamu sudah keluar.',
+        () => 'Sesi server belum ditutup. Sambungkan ke internet dan coba keluar lagi.')
+      setState({ status: 'signed-out', notice })
+    }
   }
 
   if (state.status === 'checking') return <p className="login-checking" role="status">Memeriksa sesi…</p>
-  if (state.status === 'signed-out') return <LoginPage signIn={signIn} notice={state.notice} />
+  if (state.status === 'signed-out') return <LoginPage signIn={signIn} enterGuest={enterGuest} notice={state.notice} />
+  if (state.status === 'guest') return children({ guest: true, account: guestAccount, signOut })
   return children({ account: state.account, setAccount: signIn, signOut })
 }

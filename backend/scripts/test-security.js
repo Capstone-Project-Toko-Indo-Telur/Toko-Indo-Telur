@@ -3,6 +3,7 @@ import { once } from "node:events";
 
 process.env.API_RATE_LIMIT_MAX = "3";
 process.env.TRUST_PROXY_HOPS = "1";
+process.env.FRONTEND_URL = "https://kasir.example.test";
 process.env.CHATBOT_ADMIN_API_KEY = "replace_with_a_strong_random_secret";
 
 const { app, apiRateLimiter } = await import("../src/server.js");
@@ -51,13 +52,23 @@ try {
   assert.equal(placeholderRes.status, 503);
 
   const prevEnv = process.env.NODE_ENV;
-  process.env.NODE_ENV = "production";
-  process.env.CHATBOT_ADMIN_API_KEY = "too-short";
-  const shortProdKeyRes = await fetch(`${base}/api/chatbot/settings`, {
-    headers: { Authorization: "Bearer too-short" },
-  });
-  assert.equal(shortProdKeyRes.status, 503);
-  process.env.NODE_ENV = prevEnv;
+  try {
+    process.env.NODE_ENV = "production";
+    process.env.CHATBOT_ADMIN_API_KEY = "too-short";
+    const shortProdKeyRes = await fetch(`${base}/api/chatbot/settings`, {
+      headers: { Authorization: "Bearer too-short" },
+    });
+    assert.equal(shortProdKeyRes.status, 503);
+    const { setSessionCookie } = await import("../src/auth.js");
+    setSessionCookie({ cookie(_key, _token, options) {
+      assert.equal(options.secure, true);
+      assert.equal(options.httpOnly, true);
+      assert.equal(options.sameSite, "lax");
+    } }, "test");
+  } finally {
+    if (prevEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevEnv;
+  }
 
   process.env.CHATBOT_ADMIN_API_KEY = "strong-test-key-for-security-check";
   const unauthPredict = await fetch(`${base}/api/chatbot/predict-intent`, {
@@ -79,7 +90,18 @@ try {
     400,
   );
 
-  // 6. Standalone limiter resets cleanly after window
+  // 6. Session routes reject other browser origins before touching a session.
+  apiRateLimiter.reset();
+  const logout = (origin) => fetch(base + "/api/auth/logout", { method: "POST", headers: { Origin: origin } });
+  assert.equal((await logout("https://other.example.test")).status, 403);
+  assert.equal((await logout(process.env.FRONTEND_URL)).status, 200);
+  const me = await fetch(base + "/api/auth/me");
+  assert.equal(me.status, 401);
+  assert.equal(me.headers.get("cache-control"), "no-store");
+
+  // 7. Invalid settings must not silently disable throttling.
+  assert.throws(() => createRateLimiter({ max: NaN }));
+  assert.throws(() => createRateLimiter({ windowMs: 0 }));
   const mini = createRateLimiter({ windowMs: 1000, max: 1 });
   let status = 200;
   mini({ ip: "1.2.3.4" }, { set() {}, status(code) { status = code; return { json() {} }; } }, () => {});

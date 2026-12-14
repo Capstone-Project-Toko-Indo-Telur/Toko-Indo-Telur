@@ -5,6 +5,9 @@ export function createRateLimiter({
   message = "Terlalu banyak permintaan. Coba lagi sebentar.",
   keyFn = (req) => req.ip || req.socket?.remoteAddress || "unknown",
 } = {}) {
+  if (!Number.isSafeInteger(max) || max < 1 || !Number.isSafeInteger(windowMs) || windowMs < 1) {
+    throw new Error("Batas permintaan dan durasi harus berupa bilangan bulat positif.");
+  }
   const hits = new Map();
   const maxEntries = 10_000;
 

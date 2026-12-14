@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Kasir Indo Telur</string>
+    <string name="title_activity_main">Kasir Indo Telur</string>
+    <string name="package_name">id.indotelur.kasir.lokal</string>
+    <string name="custom_url_scheme">id.indotelur.kasir.lokal</string>
+</resources>

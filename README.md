@@ -2,6 +2,8 @@
 
 > Capstone Project Asah 2026 · Tim **A26-CS201** · **Status: MVP Pengembangan & Pengujian Lokal**
 
+[Panduan APK kasir Android untuk Wi-Fi lokal dan penggunaan offline](./docs/apk-lokal.md)
+
 Sistem Nota Digital & Chatbot Toko Indo Telur adalah aplikasi kasir berbasis web dan layanan AI untuk membantu usaha grosir sembako Toko Indo Telur di Kota Bontang membuat nota lebih cepat, mengelola produk dan pelanggan, mencatat pergerakan stok, serta memberikan respons awal terhadap pesan pelanggan via simulator chatbot.
 
 **Dokumentasi:** [Product Requirements Document (PRD)](./PRD.md) · [Autentikasi & Email Pemulihan](./docs/auth-email.md) · [Database Schema](./docs/database-schema.md) · [Chatbot Integration](./docs/chatbot-integration.md) · [AI Testing Log & Demo Checklist](./docs/testing-log-ai.md) · [AI Service README](./ai-service/README.md) · [Data Science README](./data-science/README.md)

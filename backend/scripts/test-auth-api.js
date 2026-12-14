@@ -44,6 +44,7 @@ try {
       body: await response.json(),
       cookie: response.headers.get("set-cookie")?.split(";")[0],
       rawSetCookie: response.headers.get("set-cookie") || "",
+      retryAfter: Number(response.headers.get("retry-after")),
     };
   }
 
@@ -79,7 +80,14 @@ try {
   const otherDevice = (await call("/api/auth/login", { method: "POST", body: { username: "nasikah", password: "rahasia-lama" } })).cookie;
   assert.equal((await call("/api/auth/password", { method: "PUT", cookie: session, body: { currentPassword: "salah", newPassword: "rahasia-baru" } })).status, 401);
   assert.equal((await call("/api/auth/password", { method: "PUT", cookie: session, body: { currentPassword: "rahasia-lama", newPassword: "pendek" } })).status, 400);
+  await pool.query(`INSERT INTO password_reset_codes (user_id, code_hash, expires_at)
+    SELECT id, 'test', now() + interval '5 minutes' FROM users WHERE username='nasikah'`);
+  await pool.query(`INSERT INTO email_verification_codes (user_id, email, code_hash, expires_at)
+    SELECT id, 'test@example.test', 'test', now() + interval '5 minutes' FROM users WHERE username='nasikah'`);
   assert.equal((await call("/api/auth/password", { method: "PUT", cookie: session, body: { currentPassword: "rahasia-lama", newPassword: "rahasia-baru" } })).status, 200);
+  for (const table of ["password_reset_codes", "email_verification_codes"]) {
+    assert.equal((await pool.query(`SELECT id FROM ${table} WHERE used_at IS NOT NULL`)).rowCount, 1);
+  }
   assert.equal((await call("/api/dashboard", { cookie: session })).status, 200, "this device stays signed in");
   assert.equal((await call("/api/dashboard", { cookie: otherDevice })).status, 401, "other devices are signed out");
   assert.equal((await call("/api/auth/login", { method: "POST", body: { username: "nasikah", password: "rahasia-lama" } })).status, 401);
@@ -87,10 +95,13 @@ try {
   await pool.query("UPDATE user_sessions SET expires_at = NOW() - INTERVAL '1 second'");
   assert.equal((await call("/api/dashboard", { cookie: session })).status, 401, "expired sessions are rejected");
 
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    await call("/api/auth/login", { method: "POST", body: { username: "nasikah", password: "tebak-" + attempt } });
-  }
-  assert.equal((await call("/api/auth/login", { method: "POST", body: { username: "nasikah", password: "rahasia-baru" } })).status, 429, "locked after 5 failures");
+  // The previous old-password check used one slot. Only four more can enter verification.
+  const pending = await Promise.all(Array.from({ length: 5 }, () =>
+    call("/api/auth/login", { method: "POST", body: { username: "nasikah", password: "salah" } })));
+  assert.deepEqual(pending.map(result => result.status).sort(), [401, 401, 401, 401, 429]);
+  const locked = await call("/api/auth/login", { method: "POST", body: { username: "nasikah", password: "rahasia-baru" } });
+  assert.equal(locked.status, 429, "locked after 5 failures");
+  assert.ok(locked.retryAfter > 0 && locked.retryAfter <= 900);
 
   await pool.query("INSERT INTO users (username, display_name, password_hash) VALUES ('keluar', 'Keluar', $1)", [await hashPassword("rahasia-keluar")]);
   const leaving = (await call("/api/auth/login", { method: "POST", body: { username: "keluar", password: "rahasia-keluar" } })).cookie;
@@ -216,6 +227,7 @@ try {
   assert.equal(removed.status,200);
   assert.equal(removed.body.data.email,null);
   assert.equal(removed.body.data.emailVerified,false);
+  assert.equal((await detach(signedIn.cookie,"rahasia-pulih")).status,429, "password checks share a per-user limit");
   for (const table of ["password_reset_codes","email_verification_codes"]) {
     assert.equal((await pool.query(`SELECT id FROM ${table} WHERE used_at IS NULL`)).rowCount,0);
   }

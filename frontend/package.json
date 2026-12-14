@@ -6,17 +6,26 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "apk:local": "node scripts/build-local-apk.mjs",
     "lint": "oxlint",
     "preview": "vite preview",
     "test": "node --test tests/*.test.mjs"
   },
   "dependencies": {
+    "@capacitor/android": "^8.7.1",
+    "@capacitor/core": "^8.7.1",
     "@fontsource-variable/plus-jakarta-sans": "^5.3.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "write-excel-file": "^4.1.10"
   },
+  "overrides": {
+    "archiver-node": {
+      "minimatch": "11.0.13"
+    }
+  },
   "devDependencies": {
+    "@capacitor/cli": "^8.7.1",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.2",

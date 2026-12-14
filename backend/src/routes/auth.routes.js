@@ -26,54 +26,67 @@ export const resetRateLimiter = createRateLimiter({
 });
 const maxFailures = 5;
 const lockWindowMs = 15 * 60 * 1000;
-// ponytail: failed-login counts live in this process's memory and reset on restart; move them to PostgreSQL if the API ever runs as several processes.
+const currentPasswordLimiter = createRateLimiter({
+  max: 5,
+  windowMs: 60_000,
+  keyFn: req => req.user.id,
+  message: "Terlalu banyak permintaan verifikasi password. Coba lagi sebentar.",
+});
+// Per-process counters. Reserve a slot before asynchronous work, including for unknown usernames.
 const failures = new Map();
 
 function fail(res, status, message) {
   return res.status(status).json({ success: false, message });
 }
 
-function lockedOut(username) {
-  const entry = failures.get(username);
-  if (entry && entry.resetAt <= Date.now()) failures.delete(username);
-  return (failures.get(username)?.count ?? 0) >= maxFailures;
-}
-
-function recordFailure(username) {
+function reserveAttempt(username) {
   const now = Date.now();
-  if (failures.size >= 10_000) {
+  let entry = failures.get(username);
+  if (!entry && failures.size >= 10_000) {
     for (const [k, v] of failures) {
       if (v.resetAt <= now) failures.delete(k);
     }
     if (failures.size >= 10_000) failures.delete(failures.keys().next().value);
   }
-  const existing = failures.get(username);
-  const entry = existing && existing.resetAt > now ? existing : { count: 0, resetAt: now + lockWindowMs };
+  if (!entry || entry.resetAt <= now) {
+    entry = { count: 0, resetAt: now + lockWindowMs };
+    failures.set(username, entry);
+  }
+  if (entry.count >= maxFailures) {
+    return { retryAfter: Math.ceil((entry.resetAt - now) / 1000) };
+  }
   entry.count += 1;
-  failures.set(username, entry);
+  return entry;
 }
 
 router.post("/login", loginRateLimiter, async (req, res) => {
   const username = normalizeUsername(req.body?.username);
   const password = req.body?.password;
-  if (!username || typeof password !== "string" || !password) {
+  if (!username || typeof password !== "string" || !password || password.length > 128) {
     return fail(res, 400, "Isi username dan password.");
   }
-  if (lockedOut(username)) {
-    return fail(res, 429, "Terlalu banyak percobaan gagal. Coba lagi dalam 15 menit.");
+  const attempt = reserveAttempt(username);
+  if (attempt.retryAfter) {
+    res.set("Retry-After", String(attempt.retryAfter));
+    return fail(res, 429, "Terlalu banyak percobaan. Coba lagi dalam " + Math.ceil(attempt.retryAfter / 60) + " menit.");
   }
 
   // A concurrent reset must revoke this login too, or make it verify the new password.
-  const login = await transaction(async client => {
-    const { rows: [user] } = await client.query("SELECT id, username, display_name, phone, email, email_verified_at, password_hash FROM users WHERE username=$1 FOR UPDATE", [username]);
-    if (!await verifyPassword(password, user?.password_hash)) return null;
-    return { user, token: await createSession(client, user.id) };
-  });
+  let login;
+  try {
+    login = await transaction(async client => {
+      const { rows: [user] } = await client.query("SELECT id, username, display_name, phone, email, email_verified_at, password_hash FROM users WHERE username=$1 FOR UPDATE", [username]);
+      if (!await verifyPassword(password, user?.password_hash) || !user) return null;
+      return { user, token: await createSession(client, user.id) };
+    });
+  } catch (error) {
+    attempt.count -= 1;
+    throw error;
+  }
   if (!login) {
-    recordFailure(username);
     return fail(res, 401, "Username atau password salah.");
   }
-  failures.delete(username);
+  if (failures.get(username) === attempt) failures.delete(username);
   setSessionCookie(res, login.token);
   return res.json({ success: true, data: publicUser(login.user) });
 });
@@ -182,7 +195,7 @@ router.post("/reset", resetRateLimiter, async (req, res) => {
   return res.json({ success: true, data: null });
 });
 
-router.post("/email/request", requireAuth, forgotRateLimiter, async (req, res) => {
+router.post("/email/request", requireAuth, forgotRateLimiter, currentPasswordLimiter, async (req, res) => {
   const email = normalizeEmail(req.body?.email);
   if (!email) return fail(res, 400, "Masukkan alamat email yang valid.");
   const result = await transaction(async client => {
@@ -217,7 +230,7 @@ router.post("/email/verify", requireAuth, resetRateLimiter, async (req, res) => 
   }
 });
 
-router.delete("/email", requireAuth, resetRateLimiter, async (req, res) => {
+router.delete("/email", requireAuth, resetRateLimiter, currentPasswordLimiter, async (req, res) => {
   const user = await transaction(async client => {
     const { rows: [account] } = await client.query("SELECT password_hash FROM users WHERE id=$1 FOR UPDATE", [req.user.id]);
     if (!account || !await verifyPassword(req.body?.currentPassword, account.password_hash)) return null;
@@ -254,26 +267,21 @@ router.put("/account", requireAuth, async (req, res) => {
   }
 });
 
-router.put("/password", requireAuth, async (req, res) => {
+router.put("/password", requireAuth, currentPasswordLimiter, async (req, res) => {
   const { currentPassword, newPassword } = req.body ?? {};
-  if (!isValidPassword(newPassword)) return fail(res, 400, "Password baru minimal 8 karakter.");
-  const { rows: [user] } = await pool.query("SELECT password_hash FROM users WHERE id = $1", [req.user.id]);
-  if (!(await verifyPassword(currentPassword, user.password_hash))) {
-    return fail(res, 401, "Password saat ini salah.");
-  }
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
+  if (!isValidPassword(newPassword)) return fail(res, 400, "Password baru harus 8–128 karakter.");
+  const changed = await transaction(async client => {
+    const { rows: [user] } = await client.query("SELECT password_hash FROM users WHERE id = $1 FOR UPDATE", [req.user.id]);
+    if (!user || !await verifyPassword(currentPassword, user.password_hash)) return false;
     await client.query("UPDATE users SET password_hash = $2 WHERE id = $1", [req.user.id, await hashPassword(newPassword)]);
+    await client.query("UPDATE password_reset_codes SET used_at=now() WHERE user_id=$1 AND used_at IS NULL", [req.user.id]);
+    await client.query("UPDATE email_verification_codes SET used_at=now() WHERE user_id=$1 AND used_at IS NULL", [req.user.id]);
     // Sign out every other device; this one keeps its session.
     await client.query("DELETE FROM user_sessions WHERE user_id = $1 AND token_hash <> $2", [req.user.id, req.sessionTokenHash]);
-    await client.query("COMMIT");
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  } finally {
-    client.release();
-  }
+    return true;
+  });
+  if (!changed) return fail(res, 401, "Password saat ini salah.");
+  failures.delete(req.user.username);
   return res.json({ success: true, data: null });
 });
 

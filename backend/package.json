@@ -13,6 +13,7 @@
     "test:dashboard": "node scripts/test-dashboard-api.js",
     "test:chatbot": "node scripts/test-chatbot-api.js",
     "test:auth": "node scripts/test-auth-api.js",
+    "test:security": "node scripts/test-security.js",
     "user:create": "node scripts/create-user.js"
   },
   "keywords": [],
