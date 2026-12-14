@@ -4,15 +4,21 @@ from __future__ import annotations
 
 import logging
 
+from typing import Any, Sequence
+
+from langchain_core.messages import BaseMessage
+
 from src.backend_client import BackendClient, BackendClientError, load_sample_products
 from src.config import Settings, settings as default_settings
+from src.conversation_memory import ConversationMemoryStore
 from src.generative_service import GenerativeReplyService
 from src.intent_service import IntentService
-from src.product_matcher import match_product
+from src.product_matcher import build_matched_product_info, match_product
 from src.schemas import (
     ChatbotRespondData,
     ChatbotRespondRequest,
     DataSource,
+    MatchedProductInfo,
     ProductItem,
     QueryStatus,
     SuggestReplyData,
@@ -31,11 +37,58 @@ class ChatbotOrchestrator:
         backend_client: BackendClient,
         generative_service: GenerativeReplyService,
         app_settings: Settings | None = None,
+        memory_store: ConversationMemoryStore | None = None,
     ) -> None:
         self.intent_service = intent_service
         self.backend_client = backend_client
         self.generative_service = generative_service
         self.settings = app_settings or default_settings
+        self.memory_store = memory_store or ConversationMemoryStore(
+            max_messages=self.settings.CHAT_HISTORY_MAX_MESSAGES,
+            session_ttl_seconds=self.settings.CHAT_SESSION_TTL_SECONDS,
+            max_sessions=self.settings.CHAT_MAX_SESSIONS,
+        )
+
+    def _resolve_context_product(
+        self,
+        previous_product: MatchedProductInfo | None,
+        products: list[ProductItem],
+    ) -> MatchedProductInfo | None:
+        """Re-verify a previously discussed product against the live catalog (never stale data)."""
+        if previous_product is None or not products:
+            return None
+
+        active_products = [p for p in products if p.is_active]
+        for item in active_products:
+            if previous_product.sku and item.sku and item.sku == previous_product.sku:
+                return build_matched_product_info(
+                    item,
+                    match_score=100.0,
+                    low_stock_threshold=self.settings.LOW_STOCK_THRESHOLD,
+                )
+            if previous_product.id is not None and item.id is not None and item.id == previous_product.id:
+                return build_matched_product_info(
+                    item,
+                    match_score=100.0,
+                    low_stock_threshold=self.settings.LOW_STOCK_THRESHOLD,
+                )
+            if item.name.strip().lower() == previous_product.name.strip().lower():
+                return build_matched_product_info(
+                    item,
+                    match_score=100.0,
+                    low_stock_threshold=self.settings.LOW_STOCK_THRESHOLD,
+                )
+        return None
+
+    def reset_session(self, session_id: str | None) -> dict[str, Any]:
+        """Clear LangChain conversation history and product anchor for a session."""
+        normalized_id = self.memory_store.normalize_session_id(session_id)
+        cleared = self.memory_store.reset_session(normalized_id)
+        return {
+            "session_id": normalized_id,
+            "cleared": cleared,
+            "history_messages_count": 0,
+        }
 
     def resolve_products(
         self,
@@ -62,8 +115,13 @@ class ChatbotOrchestrator:
         request: SuggestReplyRequest,
         *,
         catalog_unavailable: bool = False,
-    ) -> SuggestReplyData:
-        """Generate a grounded reply for an already-classified intent."""
+        history: Sequence[BaseMessage] | None = None,
+        fallback_context_product: MatchedProductInfo | None = None,
+    ) -> tuple[SuggestReplyData, bool]:
+        """Generate a grounded reply for an already-classified intent.
+
+        Returns ``(reply_data, context_product_reused)``.
+        """
         effective_auto_reply_stock = (
             request.auto_reply_stock_enabled
             if request.auto_reply_stock_enabled is not None
@@ -72,6 +130,7 @@ class ChatbotOrchestrator:
 
         query_status: QueryStatus = "not_applicable"
         matched_product = None
+        context_product_reused = False
 
         if request.intent == "cek_stok" and not effective_auto_reply_stock:
             query_status = "not_applicable"
@@ -86,7 +145,7 @@ class ChatbotOrchestrator:
                     if resolved_source == "none":
                         query_status = "catalog_unavailable"
                         matched_product = None
-                        return self.generative_service.generate_reply(
+                        reply = self.generative_service.generate_reply(
                             message=request.message,
                             intent=request.intent,
                             query_status=query_status,
@@ -94,7 +153,10 @@ class ChatbotOrchestrator:
                             use_generative=request.use_generative,
                             auto_reply_stock_enabled=effective_auto_reply_stock,
                             simulate_failure=request.simulate_failure,
+                            history=history,
+                            context_product_reused=False,
                         )
+                        return reply, False
                 else:
                     products = request.products
 
@@ -106,11 +168,23 @@ class ChatbotOrchestrator:
                 if match_result.query_status == "not_found" and match_result.active_product_count == 0:
                     query_status = "catalog_unavailable"
                     matched_product = None
+                elif (
+                    match_result.query_status == "missing_product_name"
+                    and fallback_context_product is not None
+                ):
+                    reverified = self._resolve_context_product(fallback_context_product, products)
+                    if reverified is not None:
+                        query_status = "matched"
+                        matched_product = reverified
+                        context_product_reused = True
+                    else:
+                        query_status = match_result.query_status
+                        matched_product = match_result.matched_product
                 else:
                     query_status = match_result.query_status
                     matched_product = match_result.matched_product
 
-        return self.generative_service.generate_reply(
+        reply = self.generative_service.generate_reply(
             message=request.message,
             intent=request.intent,
             query_status=query_status,
@@ -118,10 +192,22 @@ class ChatbotOrchestrator:
             use_generative=request.use_generative,
             auto_reply_stock_enabled=effective_auto_reply_stock,
             simulate_failure=request.simulate_failure,
+            history=history,
+            context_product_reused=context_product_reused,
         )
+        return reply, context_product_reused
 
     def respond(self, request: ChatbotRespondRequest) -> ChatbotRespondData:
-        """Run full chatbot pipeline: intent prediction -> catalog lookup -> guarded reply."""
+        """Run full chatbot pipeline with LangChain context window memory."""
+        effective_session_id = self.memory_store.normalize_session_id(
+            request.session_id or request.sender_id
+        )
+        if request.reset_session:
+            self.memory_store.reset_session(effective_session_id)
+
+        history_messages = self.memory_store.get_window_messages(effective_session_id)
+        last_product = self.memory_store.get_last_matched_product(effective_session_id)
+
         intent_prediction = self.intent_service.predict(request.message)
         detected_intent = intent_prediction["intent"]
 
@@ -141,7 +227,7 @@ class ChatbotOrchestrator:
             products = request.products if request.products is not None else []
             data_source = "request_payload" if request.products is not None else "none"
 
-        reply_data = self.suggest_reply(
+        reply_data, context_product_reused = self.suggest_reply(
             SuggestReplyRequest(
                 message=request.message,
                 intent=detected_intent,
@@ -151,10 +237,21 @@ class ChatbotOrchestrator:
                 simulate_failure=request.simulate_failure,
             ),
             catalog_unavailable=(needs_catalog and data_source == "none"),
+            history=history_messages,
+            fallback_context_product=last_product,
+        )
+
+        history_count = self.memory_store.record_turn(
+            effective_session_id,
+            user_message=request.message,
+            assistant_reply=reply_data.reply,
+            intent=detected_intent,
+            matched_product=reply_data.matched_product,
         )
 
         return ChatbotRespondData(
             sender_id=request.sender_id,
+            session_id=effective_session_id,
             channel=request.channel,
             original_message=intent_prediction["original_message"],
             normalized_message=intent_prediction["normalized_message"],
@@ -170,4 +267,6 @@ class ChatbotOrchestrator:
             auto_reply_stock_enabled=reply_data.auto_reply_stock_enabled,
             disclaimer_included=reply_data.disclaimer_included,
             data_source=data_source,
+            history_messages_count=history_count,
+            context_product_reused=context_product_reused,
         )

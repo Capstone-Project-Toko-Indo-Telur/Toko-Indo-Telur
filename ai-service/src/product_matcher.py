@@ -172,6 +172,10 @@ QUERY_STOPWORDS: frozenset[str] = frozenset(
         "sama",
         "dengan",
         "itu",
+        "tadi",
+        "barusan",
+        "tersebut",
+        "sebelumnya",
         "sana",
         "sini",
         "lagi",
@@ -440,6 +444,27 @@ def _score_product(
     return avg_token_score, min_token_score, tiebreaker
 
 
+def build_matched_product_info(
+    product: ProductItem,
+    *,
+    match_score: float = 100.0,
+    low_stock_threshold: float = 5.0,
+) -> MatchedProductInfo:
+    """Build a verified MatchedProductInfo snapshot from an active ProductItem."""
+    return MatchedProductInfo(
+        id=product.id,
+        sku=product.sku,
+        name=product.name,
+        price=product.price,
+        formatted_price=format_rupiah(product.price),
+        stock=product.stock,
+        unit=product.unit,
+        stock_status=compute_stock_status(product.stock, low_stock_threshold),
+        match_score=round(match_score, 2),
+        is_active=True,
+    )
+
+
 def match_product(
     message: str,
     products: Sequence[ProductItem | dict[str, Any]],
@@ -502,17 +527,10 @@ def match_product(
             active_product_count=len(active_products),
         )
 
-    matched = MatchedProductInfo(
-        id=best_product.id,
-        sku=best_product.sku,
-        name=best_product.name,
-        price=best_product.price,
-        formatted_price=format_rupiah(best_product.price),
-        stock=best_product.stock,
-        unit=best_product.unit,
-        stock_status=compute_stock_status(best_product.stock, low_stock_threshold),
-        match_score=round(best_primary, 2),
-        is_active=True,
+    matched = build_matched_product_info(
+        best_product,
+        match_score=best_primary,
+        low_stock_threshold=low_stock_threshold,
     )
 
     return ProductMatchResult(

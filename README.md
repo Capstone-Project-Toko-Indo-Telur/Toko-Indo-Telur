@@ -44,7 +44,7 @@ Sistem Nota Digital & Chatbot Toko Indo Telur adalah aplikasi kasir berbasis web
 | Backend | Node.js, Express 5, `pg` | REST API produk, dashboard, PostgreSQL connection pool, script migrasi & pengujian. |
 | Database | PostgreSQL | Skema aplikasi mencakup produk, transaksi, stok, pelanggan, outbox, satuan, akun/sesi, OTP, pemasukan, dan settings chatbot; `verify-database.js` secara eksplisit memeriksa 9 tabel foundational. |
 | AI Service | Python 3.11+, FastAPI, scikit-learn | REST API port 8000, model intent classifier, RapidFuzz matcher, Pydantic v2 schemas. |
-| Generative AI | Google Gemini API (`google-genai`) | Model default `gemini-3.5-flash-lite` dengan *factuality guard* & *rate limiting*. |
+| Generative AI | LangChain + Google Gemini API (`langchain-google-genai`) | Orkestrasi `ChatGoogleGenerativeAI` (`gemini-3.5-flash-lite`) dengan *sliding context window* (`trim_messages`), *factuality guard*, & *rate limiting*. |
 | Data Science | Python 3 | Dataset intent dummy 250 baris, evaluasi baseline TF-IDF + Naive Bayes tanpa library luar. |
 
 ## Struktur Folder Repository
@@ -359,7 +359,7 @@ Pengujian yang sudah dapat dijalankan dan diverifikasi di repository ini:
    cd ai-service
    pytest -v
    ```
-   *Checkpoint Fase 1.1 (13 Desember 2026) mencatat **95/95 test lulus**, 0 gagal/skipped/error, dan 309 warning, menggantikan hasil historis 93/93 pada 7 Desember 2026. Pengujian mencakup seluruh endpoint (`/ai/health`, `/ai/predict-intent`, `/ai/suggest-reply`, `/ai/chatbot/respond`), normalisasi teks & pencegahan data leakage, factuality guard Gemini (termasuk handoff manual `lainnya`), simulasi fallback & timeout (`api_timeout`), proteksi `X-API-Key`, read-only client (`BR-08`), dan product matcher.*
+   *Terverifikasi **100/100 test lulus** (14 Desember 2026, 0 gagal/warning) mencakup seluruh endpoint (`/ai/health`, `/ai/predict-intent`, `/ai/suggest-reply`, `/ai/chatbot/respond`, `DELETE /ai/sessions/{session_id}`), memori multi-turn & *sliding context window* LangChain (`trim_messages`, isolasi sesi, reset sesi), normalisasi teks & pencegahan data leakage, factuality guard Gemini (termasuk handoff manual `lainnya`), simulasi fallback & timeout (`api_timeout`), proteksi `X-API-Key`, read-only client (`BR-08`), dan product matcher.*
 
 8. **Evaluasi Baseline Intent Data Science (`data-science/`):**
    ```powershell
@@ -438,10 +438,11 @@ Ini catatan eksekusi sebelumnya, bukan suite yang dijalankan ulang saat pembarua
 
 | Method | Endpoint | Fungsi |
 | --- | --- | --- |
-| `GET` | `/ai/health` | Cek kesehatan layanan AI, status model aktif, dan konfigurasi API key |
+| `GET` | `/ai/health` | Cek kesehatan layanan AI, status model aktif, konfigurasi LangChain/*context window*, dan status API key |
 | `POST` | `/ai/predict-intent` | Klasifikasi 5 intent pesan dengan output skor probabilitas |
-| `POST` | `/ai/suggest-reply` | Saran balasan generatif berbasis Gemini atau fallback aturan deterministik |
-| `POST` | `/ai/chatbot/respond` | Simulator respons pesan end-to-end (intent + catalog lookup + reply) |
+| `POST` | `/ai/suggest-reply` | Saran balasan generatif berbasis LangChain + Gemini atau fallback aturan deterministik |
+| `POST` | `/ai/chatbot/respond` | Respons chatbot multi-turn *end-to-end* (intent + *read-only* catalog + LangChain context window + reply) |
+| `DELETE` | `/ai/sessions/:session_id` | Reset riwayat percakapan LangChain dan konteks produk pada sesi tertentu |
 
 ---
 
@@ -458,7 +459,7 @@ Ini catatan eksekusi sebelumnya, bukan suite yang dijalankan ulang saat pembarua
 | `tfidf_multinomial_nb` | `TfidfVectorizer(word 1-2) + MultinomialNB()` | `0.8542` | `0.8526` | `0.8474 ± 0.0421` | `0.8403 ± 0.0421` | `1.2887` | Baseline |
 
    - **Preprocessing & Retrain (`AI-01`, `DS-04`):** Seluruh teks diproses identik oleh `normalize_text()` (`ai-service/src/preprocessing.py`: *casefolding*, normalisasi apostrof/tanda baca, pangkas huruf berulang, kamus typo/slang sembako seperti `telor` → `telur` & `gulaa` → `gula`, deduplikasi sebelum split). Retrain ulang: `python src/train_evaluate.py --dataset ../data-science/data/dataset_intent_dummy.csv` dari folder `ai-service/`.
-   - **Generative AI Proprietary & Guardrails (`AI-02`):** **Google Gemini API** (`google-genai`, default `gemini-3.5-flash-lite`) di sisi server dengan timeout (`15s`), rate cap (`30 req/menit`), *factuality guard* pasca-generasi (anti halusinasi harga/mutasi stok, wajib disclaimer `perkiraan`, wajib handoff manual pemilik pada `lainnya`), serta *fallback* aturan deterministik bila API gagal/lambat/kuota habis.
+   - **Generative AI Proprietary, LangChain Context Window & Guardrails (`AI-02`):** **Google Gemini API** (`gemini-3.5-flash-lite`) diorkestrasi lewat **LangChain** (`ChatGoogleGenerativeAI`, `ChatPromptTemplate`, `MessagesPlaceholder`, `trim_messages`) dengan *sliding context window* per sesi (`CHAT_HISTORY_MAX_MESSAGES=10`, TTL 30 menit, serta dukungan rujukan produk lanjutan *re-verified* ke katalog live), timeout (`15s`), rate cap (`30 req/menit`), *factuality guard* pasca-generasi (anti halusinasi harga/mutasi stok, wajib disclaimer `perkiraan`, wajib handoff manual pemilik pada `lainnya`), serta *fallback* aturan deterministik bila API gagal/lambat/kuota habis.
    - **Referensi Evaluasi & Pengujian (`AI-03`):** Tabel metrik per kelas tersedia di [`ai-service/README.md`](./ai-service/README.md), *confusion matrix* & laporan lengkap tersimpan di [`ai-service/artifacts/evaluation_report.json`](./ai-service/artifacts/evaluation_report.json), dan tabel hasil pengujian aktual `TC-07` s.d. `TC-10` beserta checklist demo UMKM tersedia di [`docs/testing-log-ai.md`](./docs/testing-log-ai.md).
    - Dataset dummy internal Pekan 1 (`ai-service/data/intent_dataset_dummy.csv`, **202 baris mentah** / **200 unik**) tetap disimpan sebagai data uji lokal tambahan.
 2. **Evaluasi Baseline Standalone Data Science (`data-science/evaluasi_intent.py`):**
