@@ -20,6 +20,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from src.backend_client import BackendClient
 from src.chatbot_orchestrator import ChatbotOrchestrator
 from src.config import settings
+from src.conversation_memory import ConversationMemoryStore
 from src.generative_service import GenerativeReplyService
 from src.intent_service import IntentService, ModelNotLoadedError
 from src.schemas import (
@@ -43,11 +44,17 @@ backend_client = BackendClient(
     timeout_seconds=settings.BACKEND_TIMEOUT_SECONDS,
 )
 generative_service = GenerativeReplyService(app_settings=settings)
+memory_store = ConversationMemoryStore(
+    max_messages=settings.CHAT_HISTORY_MAX_MESSAGES,
+    session_ttl_seconds=settings.CHAT_SESSION_TTL_SECONDS,
+    max_sessions=settings.CHAT_MAX_SESSIONS,
+)
 orchestrator = ChatbotOrchestrator(
     intent_service=intent_service,
     backend_client=backend_client,
     generative_service=generative_service,
     app_settings=settings,
+    memory_store=memory_store,
 )
 
 
@@ -72,7 +79,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "X-API-Key"],
 )
 
@@ -223,6 +230,8 @@ def ai_health() -> dict[str, Any]:
         model_name=intent_service.model_name,
         gemini_configured=settings.gemini_configured,
         gemini_model=settings.GEMINI_MODEL,
+        langchain_enabled=True,
+        context_window_max_messages=settings.CHAT_HISTORY_MAX_MESSAGES,
         auto_reply_stock_enabled=settings.AUTO_REPLY_STOCK_ENABLED,
         low_stock_threshold=settings.LOW_STOCK_THRESHOLD,
         backend_configured=settings.backend_configured,
@@ -258,7 +267,7 @@ def predict_intent(payload: PredictIntentRequest) -> dict[str, Any]:
 )
 def suggest_reply(payload: SuggestReplyRequest) -> dict[str, Any]:
     """Generate a factuality-checked reply suggestion or deterministic fallback."""
-    data = orchestrator.suggest_reply(payload)
+    data, _ = orchestrator.suggest_reply(payload)
     return {
         "success": True,
         "message": "Saran balasan berhasil dibuat",
@@ -272,10 +281,25 @@ def suggest_reply(payload: SuggestReplyRequest) -> dict[str, Any]:
     dependencies=[Depends(_verify_optional_api_key)],
 )
 def chatbot_respond(payload: ChatbotRespondRequest) -> dict[str, Any]:
-    """End-to-end chatbot endpoint for simulator and WhatsApp webhook integration."""
+    """End-to-end chatbot endpoint with LangChain multi-turn context window."""
     data = orchestrator.respond(payload)
     return {
         "success": True,
         "message": "Respons chatbot berhasil dibuat",
         "data": data.model_dump(),
+    }
+
+
+@app.delete(
+    "/ai/sessions/{session_id}",
+    response_model=ApiEnvelope,
+    dependencies=[Depends(_verify_optional_api_key)],
+)
+def reset_chat_session(session_id: str) -> dict[str, Any]:
+    """Reset LangChain conversation memory for a specific chat session."""
+    result = orchestrator.reset_session(session_id)
+    return {
+        "success": True,
+        "message": "Riwayat percakapan sesi berhasil direset",
+        "data": result,
     }

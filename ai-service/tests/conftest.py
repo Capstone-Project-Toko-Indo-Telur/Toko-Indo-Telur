@@ -43,7 +43,9 @@ def client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
     monkeypatch.setattr(main_module.settings, "GEMINI_API_KEY", "")
     main_module.generative_service.reset_rate_limiter()
     main_module.http_rate_limiter.reset()
+    main_module.memory_store.clear_all()
     with TestClient(main_module.app) as test_client:
         yield test_client
     main_module.generative_service.reset_rate_limiter()
     main_module.http_rate_limiter.reset()
+    main_module.memory_store.clear_all()

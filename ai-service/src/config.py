@@ -30,6 +30,10 @@ class Settings(BaseSettings):
     AUTO_REPLY_STOCK_ENABLED: bool = True
     USE_SAMPLE_PRODUCTS_FALLBACK: bool = True
 
+    CHAT_HISTORY_MAX_MESSAGES: int = 10
+    CHAT_SESSION_TTL_SECONDS: float = 1800.0
+    CHAT_MAX_SESSIONS: int = 500
+
     CORS_ORIGINS: str = "http://localhost:3000,http://localhost:5173"
 
     MODEL_PATH: Path = BASE_DIR / "artifacts" / "intent_model.joblib"

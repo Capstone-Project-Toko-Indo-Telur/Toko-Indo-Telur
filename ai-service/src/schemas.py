@@ -197,11 +197,13 @@ class ChatbotRespondRequest(BaseModel):
 
     message: StrictStr
     sender_id: str | None = None
+    session_id: str | None = None
     channel: str = "simulator"
     products: list[ProductItem] | None = None
     use_generative: bool = True
     auto_reply_stock_enabled: bool | None = None
     simulate_failure: bool = False
+    reset_session: bool = False
 
     @field_validator("message")
     @classmethod
@@ -221,6 +223,7 @@ class ChatbotRespondData(BaseModel):
     """Response payload data for POST /ai/chatbot/respond."""
 
     sender_id: str | None = None
+    session_id: str | None = None
     channel: str
     original_message: str
     normalized_message: str
@@ -236,6 +239,8 @@ class ChatbotRespondData(BaseModel):
     auto_reply_stock_enabled: bool
     disclaimer_included: bool
     data_source: DataSource
+    history_messages_count: int = 0
+    context_product_reused: bool = False
 
 
 class HealthData(BaseModel):
@@ -247,6 +252,8 @@ class HealthData(BaseModel):
     model_name: str | None = None
     gemini_configured: bool
     gemini_model: str
+    langchain_enabled: bool = True
+    context_window_max_messages: int = 10
     auto_reply_stock_enabled: bool
     low_stock_threshold: float
     backend_configured: bool
