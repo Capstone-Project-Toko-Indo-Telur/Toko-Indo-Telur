@@ -19,3 +19,15 @@ Kode berupa string enam digit (nol di depan dipertahankan). Kode terikat pada ak
 4. QA otomatis: gunakan cluster QA, NODE_ENV=test, override PG dan DOTENV_CONFIG_PATH=NUL, lalu `npm.cmd run test:auth`. Suite memakai mock; SMTP sungguhan ditolak pada mode test. Pengujian Gmail live dengan kotak surat milik penguji membutuhkan persetujuan terpisah.
 
 Untuk melepas email, buka **Akun → Email pemulihan → Lepas email pemulihan**. DELETE /api/auth/email membutuhkan cookie sesi dan currentPassword. Dalam satu transaksi, alamat dan status verifikasi dikosongkan serta semua OTP reset dan verifikasi yang belum digunakan dibatalkan. Login username/password tetap tersedia.
+
+## Brevo HTTPS untuk Railway
+
+Atur Railway Variables backend: EMAIL_PROVIDER=brevo, BREVO_API_KEY (secret API key Brevo), BREVO_FROM_EMAIL (sender terverifikasi), BREVO_FROM_NAME (nama toko). Jangan memakai prefix VITE_ atau menyimpan secret ke Git. Provider memakai native fetch Node.js (runtime QA Node 24), POST https://api.brevo.com/v3/smtp/email, timeout 15 detik. Tidak ada fallback ke SMTP atau retry otomatis.
+
+HTTP 201 berarti provider menerima permintaan, bukan bukti email masuk inbox. HTTP error, timeout, network failure dan konfigurasi tidak lengkap menyebabkan pengiriman gagal dan challenge OTP dibatalkan melalui mekanisme auth yang ada. Timeout dapat terjadi sesudah provider menerima pesan; kode tersebut tetap tidak boleh dipakai.
+
+Alternatif lokal: EMAIL_PROVIDER=smtp dengan konfigurasi Gmail di atas. Jika EMAIL_PROVIDER tidak diisi, smtp dipakai untuk kompatibilitas instalasi lama. Provider tidak dikenal ditolak. NODE_ENV=test tetap memblokir pengiriman nyata.
+
+Setelah deployment yang disetujui: gunakan akun uji dan inbox milik sendiri, verifikasi email, logout, minta reset, lalu pastikan password baru bekerja dan sesi lama berakhir. Periksa log delivery Brevo dan inbox/spam; jangan menyimpulkan delivery dari respons API atau menyalin OTP ke log. Deployment dan pengiriman nyata belum dilakukan pada tugas ini.
+
+Mock provider: node scripts/test-email-provider.js dari backend. Tidak mengirim email.
