@@ -281,3 +281,150 @@ class TestLangChainContextWindow:
         )
         assert inline_reset.status_code == 200
         assert inline_reset.json()["data"]["history_messages_count"] == 2
+
+    def test_multi_turn_subtotal_estimation_and_pack_size_guard(
+        self,
+        client: TestClient,
+        sample_products_raw: list[dict[str, Any]],
+    ) -> None:
+        # 1. Packaging size in product name ("beras 5kg") must NOT multiply by 5
+        pack_res = client.post(
+            "/ai/chatbot/respond",
+            json={
+                "message": "harga beras 5kg brp?",
+                "session_id": "subtotal-pack-check",
+                "products": sample_products_raw,
+                "use_generative": False,
+            },
+        )
+        assert pack_res.status_code == 200
+        dp = pack_res.json()["data"]
+        assert dp["matched_product"]["name"] == "Beras Medium 5 kg"
+        assert dp["requested_quantity"] is None
+        assert dp["estimated_subtotal"] is None
+
+        # 2. Multi-turn follow-up: "harga gulaa berapa?" -> "kalau beli 5 kg berapa?"
+        t1 = client.post(
+            "/ai/chatbot/respond",
+            json={
+                "message": "harga gulaa berapa?",
+                "session_id": "subtotal-session-01",
+                "products": sample_products_raw,
+                "use_generative": False,
+            },
+        )
+        assert t1.status_code == 200
+        assert t1.json()["data"]["estimated_subtotal"] is None
+
+        t2 = client.post(
+            "/ai/chatbot/respond",
+            json={
+                "message": "kalau beli 5 kg berapa?",
+                "session_id": "subtotal-session-01",
+                "products": sample_products_raw,
+                "use_generative": False,
+            },
+        )
+        assert t2.status_code == 200
+        d2 = t2.json()["data"]
+        assert d2["intent"] == "cek_harga"
+        assert d2["context_product_reused"] is True
+        assert d2["matched_product"]["name"] == "Gula Pasir 1 kg"
+        assert d2["requested_quantity"] == 5.0
+        assert d2["estimated_subtotal"] == 87500.0
+        assert d2["formatted_subtotal"] == "Rp87.500"
+        assert "Rp87.500" in d2["reply"]
+        assert "Rp17.500" in d2["reply"]
+
+        # 3. Direct single-turn quantity: "harga 3 rak telur berapa?"
+        t3 = client.post(
+            "/ai/chatbot/respond",
+            json={
+                "message": "harga 3 rak telur berapa?",
+                "session_id": "subtotal-session-02",
+                "products": sample_products_raw,
+                "use_generative": False,
+            },
+        )
+        assert t3.status_code == 200
+        d3 = t3.json()["data"]
+        assert d3["matched_product"]["name"] == "Telur Ayam Ras 1 Rak"
+        assert d3["requested_quantity"] == 3.0
+        assert d3["estimated_subtotal"] == 174000.0
+        assert d3["formatted_subtotal"] == "Rp174.000"
+        assert "Rp174.000" in d3["reply"]
+
+    def test_lcel_pipeline_trims_history_and_guards_wrong_subtotal_math(
+        self,
+        client: TestClient,
+        sample_products_raw: list[dict[str, Any]],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        test_settings = Settings(
+            GEMINI_API_KEY="fake-lcel-key",
+            GEMINI_MAX_CALLS_PER_MINUTE=30,
+            GEMINI_TIMEOUT_SECONDS=5.0,
+            CHAT_HISTORY_MAX_MESSAGES=2,
+        )
+        monkeypatch.setattr(main_module.generative_service, "settings", test_settings)
+        monkeypatch.setattr(
+            main_module.generative_service,
+            "rate_limiter",
+            SlidingWindowRateLimiter(max_calls=30, window_seconds=60.0),
+        )
+
+        # Fake LLM returns WRONG math (Rp90.000 instead of Rp87.500) -> guard must reject & fallback!
+        captured_lengths: list[int] = []
+
+        def _bad_math_llm(prompt_value: Any) -> AIMessage:
+            captured_lengths.append(len(prompt_value.to_messages()))
+            return AIMessage(
+                content=(
+                    "Perkiraan total 5 kg Gula Pasir 1 kg adalah Rp90.000 "
+                    "(stok tersedia, perkiraan)."
+                )
+            )
+
+        monkeypatch.setattr(
+            main_module.generative_service,
+            "_get_langchain_llm",
+            lambda: RunnableLambda(_bad_math_llm),
+        )
+
+        # Seed session with 2 prior turns (4 messages), while LCEL trimmer caps at 2
+        client.post(
+            "/ai/chatbot/respond",
+            json={
+                "message": "halo",
+                "session_id": "lcel-guard-01",
+                "products": sample_products_raw,
+                "use_generative": False,
+            },
+        )
+        client.post(
+            "/ai/chatbot/respond",
+            json={
+                "message": "harga gula berapa?",
+                "session_id": "lcel-guard-01",
+                "products": sample_products_raw,
+                "use_generative": False,
+            },
+        )
+
+        res = client.post(
+            "/ai/chatbot/respond",
+            json={
+                "message": "kalau beli 5 kg berapa?",
+                "session_id": "lcel-guard-01",
+                "products": sample_products_raw,
+                "use_generative": True,
+            },
+        )
+        assert res.status_code == 200
+        data = res.json()["data"]
+        # LCEL trimmer trimmed 4 history messages -> 2 + System + current Human = 4 total
+        assert captured_lengths == [4]
+        assert data["source"] == "fallback_rule"
+        assert data["fallback_used"] is True
+        assert data["fallback_reason"] == "factuality_guard_failed:missing_exact_estimated_subtotal"
+        assert "Rp87.500" in data["reply"]

@@ -11,12 +11,13 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from decimal import Decimal, InvalidOperation
 from typing import Any, Sequence
 
-from langchain_core.messages import BaseMessage
+from langchain_core.messages import BaseMessage, trim_messages
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
+from langchain_core.runnables import RunnableLambda, RunnablePassthrough
 
 from src.config import Settings, settings as default_settings
 from src.preprocessing import normalize_text
-from src.product_matcher import format_stock_quantity
+from src.product_matcher import extract_requested_quantity, format_rupiah, format_stock_quantity
 from src.schemas import (
     IntentLabel,
     MatchedProductInfo,
@@ -170,6 +171,7 @@ def validate_generated_reply(
     query_status: QueryStatus,
     matched_product: MatchedProductInfo | None,
     auto_reply_stock_enabled: bool,
+    estimated_subtotal: Decimal | None = None,
 ) -> tuple[bool, str | None]:
     """Post-generation factuality and safety guard for Gemini replies.
 
@@ -244,10 +246,17 @@ def validate_generated_reply(
                     return False, "hallucinated_price_in_stock_reply"
 
             elif intent == "cek_harga":
-                if expected_price not in found_amounts:
-                    return False, "missing_exact_verified_price"
-                if any(amount != expected_price for amount in found_amounts):
-                    return False, "hallucinated_conflicting_price"
+                if estimated_subtotal is not None:
+                    allowed_amounts = {expected_price, estimated_subtotal}
+                    if estimated_subtotal not in found_amounts:
+                        return False, "missing_exact_estimated_subtotal"
+                    if any(amount not in allowed_amounts for amount in found_amounts):
+                        return False, "hallucinated_conflicting_price"
+                else:
+                    if expected_price not in found_amounts:
+                        return False, "missing_exact_verified_price"
+                    if any(amount != expected_price for amount in found_amounts):
+                        return False, "hallucinated_conflicting_price"
 
                 if auto_reply_stock_enabled:
                     if not re.search(rf"\b{matched_product.stock_status}\b", lowered):
@@ -282,6 +291,8 @@ def build_fallback_reply(
     query_status: QueryStatus,
     matched_product: MatchedProductInfo | None,
     auto_reply_stock_enabled: bool,
+    requested_quantity: Decimal | None = None,
+    estimated_subtotal: Decimal | None = None,
 ) -> str:
     """Deterministic rule-based Indonesian reply template for every intent & state."""
     if intent == "sapaan":
@@ -339,6 +350,21 @@ def build_fallback_reply(
             return f"{stock_detail} {disclaimer}"
 
         # intent == "cek_harga"
+        if requested_quantity is not None and estimated_subtotal is not None:
+            qty_text = format_stock_quantity(float(requested_quantity))
+            subtotal_text = format_rupiah(float(estimated_subtotal))
+            price_sentence = (
+                f"Perkiraan subtotal untuk {qty_text} {matched_product.unit} {matched_product.name} "
+                f"adalah {subtotal_text} (harga satuan {matched_product.formatted_price}/{matched_product.unit})."
+            )
+            if not auto_reply_stock_enabled:
+                return (
+                    f"{price_sentence} "
+                    "Untuk informasi stok, fitur jawaban stok otomatis sedang dinonaktifkan sementara "
+                    "sehingga pemilik Toko Indo Telur akan mengonfirmasi secara manual."
+                )
+            return f"{price_sentence} Status stok saat ini {status_label}. {disclaimer}"
+
         if not auto_reply_stock_enabled:
             return (
                 f"Harga {matched_product.name} saat ini adalah "
@@ -394,12 +420,39 @@ class GenerativeReplyService:
         self._llm: Any = None
         self._llm_lock = threading.Lock()
         self._executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="gemini-call")
+        self._history_trimmer = RunnablePassthrough.assign(
+            history=RunnableLambda(self._trim_history_for_chain)
+        )
         self._prompt_template = ChatPromptTemplate.from_messages(
             [
                 ("system", "{system_instructions}"),
                 MessagesPlaceholder(variable_name="history"),
                 ("human", "<pesan_pelanggan>\n{message}\n</pesan_pelanggan>"),
             ]
+        )
+        self._output_parser = RunnableLambda(_extract_langchain_text)
+
+    def _trim_history_for_chain(self, chain_input: dict[str, Any]) -> list[BaseMessage]:
+        """Trim incoming history inside the LCEL pipeline to enforce bounded context window."""
+        raw_history = chain_input.get("history") or []
+        if not raw_history:
+            return []
+        trimmed = trim_messages(
+            list(raw_history),
+            strategy="last",
+            max_tokens=max(2, int(self.settings.CHAT_HISTORY_MAX_MESSAGES)),
+            token_counter=len,
+            allow_partial=False,
+        )
+        return list(trimmed)
+
+    def _build_lcel_chain(self) -> Any:
+        """Compose full LangChain LCEL pipeline: history_trimmer | prompt | llm | output_parser."""
+        return (
+            self._history_trimmer
+            | self._prompt_template
+            | self._get_langchain_llm()
+            | self._output_parser
         )
 
     def reset_rate_limiter(self) -> None:
@@ -430,6 +483,8 @@ class GenerativeReplyService:
         matched_product: MatchedProductInfo | None,
         auto_reply_stock_enabled: bool = True,
         context_product_reused: bool = False,
+        requested_quantity: Decimal | None = None,
+        estimated_subtotal: Decimal | None = None,
     ) -> str:
         facts_lines = [
             f"Intent terdeteksi: {intent}",
@@ -447,6 +502,13 @@ class GenerativeReplyService:
                     f"Harga terverifikasi: {matched_product.formatted_price}/{matched_product.unit}",
                 ]
             )
+            if requested_quantity is not None and estimated_subtotal is not None:
+                facts_lines.extend(
+                    [
+                        f"Jumlah yang ditanyakan pelanggan: {format_stock_quantity(float(requested_quantity))} {matched_product.unit}",
+                        f"Perkiraan subtotal resmi: {format_rupiah(float(estimated_subtotal))}",
+                    ]
+                )
             if auto_reply_stock_enabled:
                 facts_lines.extend(
                     [
@@ -487,7 +549,9 @@ class GenerativeReplyService:
             "1. DILARANG mengarang atau mengubah angka harga, nama produk, promo, atau status stok.\n"
             "2. DILARANG menyatakan stok sudah dikurangi, dipotong, dibooking, atau pembayaran sudah selesai.\n"
             "3. Jika intent adalah cek_harga dan produk cocok, WAJIB mencantumkan nama produk dan "
-            "harga persis sesuai data terverifikasi (format Rp seperti Rp17.500).\n"
+            "harga persis sesuai data terverifikasi (format Rp seperti Rp17.500). Jika tersedia "
+            "'Perkiraan subtotal resmi', WAJIB sebutkan angka perkiraan subtotal persis tersebut "
+            "secara alami (tanpa menyebut kata 'server') dan tanpa mengarang angka lain.\n"
             f"{stock_rule}\n"
             "5. Jika produk tidak ditemukan, belum disebutkan, katalog tidak tersedia, atau intent "
             "bukan cek_harga, dilarang mengarang angka harga Rp/rupiah apa pun.\n"
@@ -513,6 +577,8 @@ class GenerativeReplyService:
         auto_reply_stock_enabled: bool = True,
         history: Sequence[BaseMessage] | None = None,
         context_product_reused: bool = False,
+        requested_quantity: Decimal | None = None,
+        estimated_subtotal: Decimal | None = None,
     ) -> dict[str, Any]:
         return {
             "system_instructions": self._build_system_instructions(
@@ -521,16 +587,16 @@ class GenerativeReplyService:
                 matched_product=matched_product,
                 auto_reply_stock_enabled=auto_reply_stock_enabled,
                 context_product_reused=context_product_reused,
+                requested_quantity=requested_quantity,
+                estimated_subtotal=estimated_subtotal,
             ),
             "history": list(history) if history else [],
             "message": message,
         }
 
     def _invoke_gemini(self, chain_input: dict[str, Any]) -> str:
-        llm = self._get_langchain_llm()
-        chain = self._prompt_template | llm
-        result = chain.invoke(chain_input)
-        return _extract_langchain_text(result)
+        chain = self._build_lcel_chain()
+        return str(chain.invoke(chain_input)).strip()
 
     def _call_gemini_with_timeout(self, chain_input: dict[str, Any]) -> str:
         future = self._executor.submit(self._invoke_gemini, chain_input)
@@ -554,11 +620,27 @@ class GenerativeReplyService:
         context_product_reused: bool = False,
     ) -> SuggestReplyData:
         """Produce a guarded generative reply or fall back cleanly to deterministic rules."""
+        requested_qty: Decimal | None = None
+        estimated_subtotal: Decimal | None = None
+        if intent == "cek_harga" and query_status == "matched" and matched_product is not None:
+            requested_qty = extract_requested_quantity(message, matched_product)
+            if requested_qty is not None:
+                unit_price = Decimal(str(round(float(matched_product.price), 2))).quantize(
+                    Decimal("0.01")
+                )
+                estimated_subtotal = (unit_price * requested_qty).quantize(Decimal("0.01"))
+
+        qty_float = float(requested_qty) if requested_qty is not None else None
+        subtotal_float = float(estimated_subtotal) if estimated_subtotal is not None else None
+        subtotal_formatted = format_rupiah(subtotal_float) if subtotal_float is not None else None
+
         fallback_text = build_fallback_reply(
             intent=intent,
             query_status=query_status,
             matched_product=matched_product,
             auto_reply_stock_enabled=auto_reply_stock_enabled,
+            requested_quantity=requested_qty,
+            estimated_subtotal=estimated_subtotal,
         )
 
         fallback_disclaimer = _has_stock_estimate_disclaimer(
@@ -568,31 +650,48 @@ class GenerativeReplyService:
             auto_reply_stock_enabled=auto_reply_stock_enabled,
         )
 
-        # Policy shortcut: never call generative API when auto-reply stock is disabled on cek_stok
-        if intent == "cek_stok" and not auto_reply_stock_enabled:
+        def _make_reply_data(
+            *,
+            reply: str,
+            source: str,
+            fallback_used: bool,
+            fallback_reason: str | None,
+            disclaimer: bool,
+            product_obj: MatchedProductInfo | None = matched_product,
+        ) -> SuggestReplyData:
             return SuggestReplyData(
                 intent=intent,
+                reply=reply,
+                source=source,  # type: ignore[arg-type]
+                fallback_used=fallback_used,
+                fallback_reason=fallback_reason,
+                query_status=query_status,
+                matched_product=product_obj,
+                auto_reply_stock_enabled=auto_reply_stock_enabled if product_obj is not None or intent != "cek_stok" else False,
+                disclaimer_included=disclaimer,
+                requested_quantity=qty_float,
+                estimated_subtotal=subtotal_float,
+                formatted_subtotal=subtotal_formatted,
+            )
+
+        # Policy shortcut: never call generative API when auto-reply stock is disabled on cek_stok
+        if intent == "cek_stok" and not auto_reply_stock_enabled:
+            return _make_reply_data(
                 reply=fallback_text,
                 source="fallback_rule",
                 fallback_used=False,
                 fallback_reason="auto_reply_stock_disabled",
-                query_status=query_status,
-                matched_product=None,
-                auto_reply_stock_enabled=False,
-                disclaimer_included=False,
+                disclaimer=False,
+                product_obj=None,
             )
 
         if not use_generative:
-            return SuggestReplyData(
-                intent=intent,
+            return _make_reply_data(
                 reply=fallback_text,
                 source="fallback_rule",
                 fallback_used=False,
                 fallback_reason="generative_disabled",
-                query_status=query_status,
-                matched_product=matched_product,
-                auto_reply_stock_enabled=auto_reply_stock_enabled,
-                disclaimer_included=fallback_disclaimer,
+                disclaimer=fallback_disclaimer,
             )
 
         if simulate_failure:
@@ -601,16 +700,12 @@ class GenerativeReplyService:
                 intent,
                 query_status,
             )
-            return SuggestReplyData(
-                intent=intent,
+            return _make_reply_data(
                 reply=fallback_text,
                 source="fallback_rule",
                 fallback_used=True,
                 fallback_reason="simulated_failure",
-                query_status=query_status,
-                matched_product=matched_product,
-                auto_reply_stock_enabled=auto_reply_stock_enabled,
-                disclaimer_included=fallback_disclaimer,
+                disclaimer=fallback_disclaimer,
             )
 
         if not self.settings.gemini_configured:
@@ -618,16 +713,12 @@ class GenerativeReplyService:
                 "Gemini fallback triggered: event=api_key_not_configured intent=%s",
                 intent,
             )
-            return SuggestReplyData(
-                intent=intent,
+            return _make_reply_data(
                 reply=fallback_text,
                 source="fallback_rule",
                 fallback_used=True,
                 fallback_reason="api_key_not_configured",
-                query_status=query_status,
-                matched_product=matched_product,
-                auto_reply_stock_enabled=auto_reply_stock_enabled,
-                disclaimer_included=fallback_disclaimer,
+                disclaimer=fallback_disclaimer,
             )
 
         if not self.rate_limiter.allow():
@@ -636,16 +727,12 @@ class GenerativeReplyService:
                 intent,
                 self.settings.GEMINI_MAX_CALLS_PER_MINUTE,
             )
-            return SuggestReplyData(
-                intent=intent,
+            return _make_reply_data(
                 reply=fallback_text,
                 source="fallback_rule",
                 fallback_used=True,
                 fallback_reason="rate_limit_exceeded",
-                query_status=query_status,
-                matched_product=matched_product,
-                auto_reply_stock_enabled=auto_reply_stock_enabled,
-                disclaimer_included=fallback_disclaimer,
+                disclaimer=fallback_disclaimer,
             )
 
         chain_input = self._build_chain_input(
@@ -656,6 +743,8 @@ class GenerativeReplyService:
             auto_reply_stock_enabled=auto_reply_stock_enabled,
             history=history,
             context_product_reused=context_product_reused,
+            requested_quantity=requested_qty,
+            estimated_subtotal=estimated_subtotal,
         )
 
         try:
@@ -666,16 +755,12 @@ class GenerativeReplyService:
                 intent,
                 self.settings.GEMINI_TIMEOUT_SECONDS,
             )
-            return SuggestReplyData(
-                intent=intent,
+            return _make_reply_data(
                 reply=fallback_text,
                 source="fallback_rule",
                 fallback_used=True,
                 fallback_reason="api_timeout",
-                query_status=query_status,
-                matched_product=matched_product,
-                auto_reply_stock_enabled=auto_reply_stock_enabled,
-                disclaimer_included=fallback_disclaimer,
+                disclaimer=fallback_disclaimer,
             )
         except Exception as exc:
             err_code = getattr(exc, "code", None)
@@ -696,16 +781,12 @@ class GenerativeReplyService:
                 reason_parts.append(str(err_code))
             if err_status:
                 reason_parts.append(str(err_status))
-            return SuggestReplyData(
-                intent=intent,
+            return _make_reply_data(
                 reply=fallback_text,
                 source="fallback_rule",
                 fallback_used=True,
                 fallback_reason=":".join(reason_parts),
-                query_status=query_status,
-                matched_product=matched_product,
-                auto_reply_stock_enabled=auto_reply_stock_enabled,
-                disclaimer_included=fallback_disclaimer,
+                disclaimer=fallback_disclaimer,
             )
 
         is_valid, guard_reason = validate_generated_reply(
@@ -714,6 +795,7 @@ class GenerativeReplyService:
             query_status=query_status,
             matched_product=matched_product,
             auto_reply_stock_enabled=auto_reply_stock_enabled,
+            estimated_subtotal=estimated_subtotal,
         )
         if not is_valid:
             logger.warning(
@@ -721,29 +803,21 @@ class GenerativeReplyService:
                 intent,
                 guard_reason,
             )
-            return SuggestReplyData(
-                intent=intent,
+            return _make_reply_data(
                 reply=fallback_text,
                 source="fallback_rule",
                 fallback_used=True,
                 fallback_reason=f"factuality_guard_failed:{guard_reason}",
-                query_status=query_status,
-                matched_product=matched_product,
-                auto_reply_stock_enabled=auto_reply_stock_enabled,
-                disclaimer_included=fallback_disclaimer,
+                disclaimer=fallback_disclaimer,
             )
 
         final_text = generated_text.strip()
-        return SuggestReplyData(
-            intent=intent,
+        return _make_reply_data(
             reply=final_text,
             source="gemini",
             fallback_used=False,
             fallback_reason=None,
-            query_status=query_status,
-            matched_product=matched_product,
-            auto_reply_stock_enabled=auto_reply_stock_enabled,
-            disclaimer_included=_has_stock_estimate_disclaimer(
+            disclaimer=_has_stock_estimate_disclaimer(
                 final_text,
                 intent=intent,
                 query_status=query_status,

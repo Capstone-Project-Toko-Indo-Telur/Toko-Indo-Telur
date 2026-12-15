@@ -88,10 +88,10 @@ Model terbaik disimpan ke `artifacts/intent_model.joblib` (terpisah dari fungsi 
 
 ## 5. Penyedia API Generatif Proprietary, Guardrails & Fallback
 
-- **Penyedia & Orkestrasi LangChain:** **Google Gemini API** (`gemini-3.5-flash-lite`) diorkestrasi menggunakan **LangChain** (`langchain-core` + `langchain-google-genai`: `ChatGoogleGenerativeAI`, `ChatPromptTemplate`, dan `MessagesPlaceholder("history")`). Klien diinisialisasi secara *lazy* di sisi server (`src/generative_service.py`), dengan `GEMINI_API_KEY` hanya dibaca dari variabel lingkungan / `.env` dan tidak pernah disimpan di repositori ataupun diekspos ke klien (`NFR-04`).
-- **Manajemen *Context Window* Multi-Turn (`src/conversation_memory.py`):**
-  - Setiap sesi pelanggan (`session_id` / `sender_id`) menyimpan riwayat pesan `HumanMessage`/`AIMessage` yang otomatis dipangkas dengan **`trim_messages(..., strategy="last")`** sesuai `CHAT_HISTORY_MAX_MESSAGES` (default `10` pesan / 5 giliran penuh) dan kedaluwarsa otomatis (`CHAT_SESSION_TTL_SECONDS=1800`) agar pemakaian token dan memori tetap terkendali.
-  - Menyimpan referensi produk terakhir yang terverifikasi pada sesi aktif sehingga pertanyaan lanjutan tanpa mengulang nama produk (mis. `"harga gulaa?"` → `"kalau stoknya masih ada?"`) tetap menjawab produk tersebut dengan data katalog **live terbaru** (*re-verified*, tidak pernah memakai stok/harga basi).
+- **Penyedia & Orkestrasi LangChain:** **Google Gemini API** (`gemini-3.5-flash-lite`) diorkestrasi sepenuhnya melalui pipeline **LCEL LangChain** (`history_trimmer | ChatPromptTemplate | ChatGoogleGenerativeAI | output_parser` memakai `langchain-core` + `langchain-google-genai`, tanpa *direct API calling*). Klien diinisialisasi secara *lazy* di sisi server (`src/generative_service.py`), dengan `GEMINI_API_KEY` hanya dibaca dari variabel lingkungan / `.env` (`NFR-04`).
+- **Manajemen *Context Window* Multi-Turn & Perkiraan Subtotal (`src/conversation_memory.py` & `src/product_matcher.py`):**
+  - Setiap sesi pelanggan (`session_id` / `sender_id`) menyimpan riwayat pesan `HumanMessage`/`AIMessage` yang dipangkas dengan **`trim_messages(..., strategy="last")`** (termasuk di dalam rantai LCEL) sesuai `CHAT_HISTORY_MAX_MESSAGES` (default `10` pesan / 5 giliran penuh) dan kedaluwarsa otomatis (`CHAT_SESSION_TTL_SECONDS=1800`).
+  - Menyimpan referensi produk terakhir yang terverifikasi pada sesi aktif sehingga pertanyaan lanjutan tanpa mengulang nama produk (mis. `"harga gulaa?"` → `"kalau stoknya masih ada?"` atau `"kalau beli 5 kg berapa?"`) tetap menjawab produk tersebut dengan data katalog **live terbaru** (*re-verified*) serta perhitungan perkiraan subtotal secara deterministik di Python (diverifikasi oleh *factuality guard*).
   - Sesi dapat direset kapan saja melalui `DELETE /ai/sessions/{session_id}` atau flag `reset_session: true` pada `POST /ai/chatbot/respond`.
 - **Batasan & Pengendalian Operasional (`Risiko #6`):**
   - **Timeout terkontrol:** `GEMINI_TIMEOUT_SECONDS` (default `15` detik).
@@ -126,10 +126,9 @@ Model terbaik disimpan ke `artifacts/intent_model.joblib` (terpisah dari fungsi 
 | `joblib` | `>=1.4.0,<2.0.0` | Serialisasi dan pemuatan artefak model terlatih |
 | `rapidfuzz` | `>=3.10.0,<4.0.0` | Pencocokan nama produk toleran typo |
 | `httpx` | `>=0.27.0,<1.0.0` | Klien HTTP *read-only* (`GET /api/products`) ke backend Express |
-| `google-genai` | `>=1.0.0,<4.0.0` | SDK Google Gemini API |
-| `langchain-core` | `>=0.3.0,<2.0.0` | `ChatPromptTemplate`, `MessagesPlaceholder`, `trim_messages` (*context window*) |
+| `langchain-core` | `>=0.3.0,<2.0.0` | Pipeline LCEL (`RunnablePassthrough`, `ChatPromptTemplate`, `MessagesPlaceholder`, `trim_messages`, `RunnableLambda`) |
 | `langchain-google-genai` | `>=2.0.0,<5.0.0` | Integrasi `ChatGoogleGenerativeAI` untuk orkestrasi Gemini |
-| `pytest` | `>=8.3.0,<9.0.0` | Pengujian otomatis unit, endpoint API, LangChain context window, dan skenario chatbot |
+| `pytest` | `>=8.3.0,<9.0.0` | Pengujian otomatis unit, endpoint API, LangChain context window, subtotal deterministik, dan skenario chatbot |
 
 ---
 

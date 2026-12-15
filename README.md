@@ -359,7 +359,7 @@ Pengujian yang sudah dapat dijalankan dan diverifikasi di repository ini:
    cd ai-service
    pytest -v
    ```
-   *Terverifikasi **100/100 test lulus** (14 Desember 2026, 0 gagal/warning) mencakup seluruh endpoint (`/ai/health`, `/ai/predict-intent`, `/ai/suggest-reply`, `/ai/chatbot/respond`, `DELETE /ai/sessions/{session_id}`), memori multi-turn & *sliding context window* LangChain (`trim_messages`, isolasi sesi, reset sesi), normalisasi teks & pencegahan data leakage, factuality guard Gemini (termasuk handoff manual `lainnya`), simulasi fallback & timeout (`api_timeout`), proteksi `X-API-Key`, read-only client (`BR-08`), dan product matcher.*
+   *Terverifikasi **102/102 test lulus** (15 Desember 2026, 0 gagal/warning) mencakup seluruh endpoint (`/ai/health`, `/ai/predict-intent`, `/ai/suggest-reply`, `/ai/chatbot/respond`, `DELETE /ai/sessions/{session_id}`), pipeline LCEL penuh & *sliding context window* LangChain (`history_trimmer | prompt | llm | output_parser`, isolasi sesi, reset sesi), perhitungan perkiraan subtotal deterministik & *factuality guard* (termasuk handoff manual `lainnya`), normalisasi teks & pencegahan data leakage, simulasi fallback & timeout (`api_timeout`), proteksi `X-API-Key`, read-only client (`BR-08`), dan product matcher.*
 
 8. **Evaluasi Baseline Intent Data Science (`data-science/`):**
    ```powershell
