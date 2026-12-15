@@ -33,18 +33,24 @@ export async function apiRequest(url, method = 'GET', body, signal) {
   return content.data
 }
 
-export function readReceiptQueue(storage = localStorage) {
+export function readReceiptQueue(storage = localStorage, accountId) {
   try {
     const entries = JSON.parse(storage.getItem(queueKey) || '[]')
-    return Array.isArray(entries) ? entries : []
+    if (!Array.isArray(entries)) return []
+    // Entries from versions before per-account queues have no owner.
+    return accountId == null ? entries : entries.filter(e => e?.ownerId == null || e.ownerId === accountId)
   } catch {
     return []
   }
 }
 
-export function saveReceiptQueue(entries, storage = localStorage) {
+export function saveReceiptQueue(entries, storage = localStorage, accountId) {
   try {
-    storage.setItem(queueKey, JSON.stringify(entries))
+    const next = accountId == null ? entries : [
+      ...readReceiptQueue(storage).filter(e => e?.ownerId != null && e.ownerId !== accountId),
+      ...entries.map(entry => ({ ...entry, ownerId: accountId })),
+    ]
+    storage.setItem(queueKey, JSON.stringify(next))
   } catch {
     throw new Error('Penyimpanan browser tidak tersedia untuk antrean nota.')
   }

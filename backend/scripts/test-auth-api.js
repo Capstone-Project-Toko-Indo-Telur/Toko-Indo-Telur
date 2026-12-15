@@ -90,6 +90,8 @@ try {
   }
   assert.equal((await call("/api/dashboard", { cookie: session })).status, 200, "this device stays signed in");
   assert.equal((await call("/api/dashboard", { cookie: otherDevice })).status, 401, "other devices are signed out");
+  assert.equal((await call("/api/auth/me", { cookie: otherDevice })).status, 401, "reconnected device must log in again");
+  assert.equal((await call("/api/auth/me", { cookie: session })).status, 200, "device changing password keeps its session");
   assert.equal((await call("/api/auth/login", { method: "POST", body: { username: "nasikah", password: "rahasia-lama" } })).status, 401);
 
   await pool.query("UPDATE user_sessions SET expires_at = NOW() - INTERVAL '1 second'");
@@ -179,6 +181,7 @@ try {
   assert.deepEqual(concurrent.map(r => r.status).sort(),[200,400]);
   assert.equal((await reset(sentOtp.code)).status,400);
   assert.equal((await call("/api/dashboard",{cookie:lupaSession})).status,401);
+  assert.equal((await call("/api/auth/me", { cookie: lupaSession })).status, 401, "OTP reset revokes offline sessions on reconnect");
   assert.equal((await post("login",{username:"lupa",password:"rahasia-awal"})).status,401);
   assert.equal((await post("login",{username:"lupa",password:"rahasia-pulih"})).status,200);
   await ageCodes();

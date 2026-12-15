@@ -17,6 +17,7 @@ import {
   upsertReceiptQueueEntry,
 } from './dashboardApi.js'
 import { readOfflineCatalog, saveOfflineCatalog } from './offlineCatalog.js'
+import { offlineAuth } from './offlineAuth.js'
 
 
 const historyStatuses = {
@@ -418,8 +419,9 @@ function Sidebar({ view, setView, pendingCount, profile, editProfile, signOut, g
   )
 }
 
-export default function ReceiptPage({ initialView = 'new', account, setAccount, signOut, guest = false }) {
+export default function ReceiptPage({ initialView = 'new', account, setAccount, signOut, guest = false, offlineUntil, offlineUnavailable }) {
   const dashboardRequest = guest ? guestRequest : serverRequest
+  const queueOwner = offlineAuth && !guest ? account.id : undefined
   const [localProfile, setProfile] = useState(() => readDashboardProfile(guest))
   // The name belongs to the login account; photo and store titles stay per device.
   const profile = { ...localProfile, name: account.displayName }
@@ -435,7 +437,7 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
   const [quantities, setQuantities] = useState({})
   const [savedReceipts, setReceipts] = useState([])
   const [incomeEntries, setIncomeEntries] = useState([])
-  const [queue, setQueue] = useState(() => guest ? [] : readReceiptQueue())
+  const [queue, setQueue] = useState(() => guest ? [] : readReceiptQueue(localStorage, queueOwner))
   const queueRef = useRef(queue)
   const [receiptNumber, setReceiptNumber] = useState(null)
   const [editingDraft, setEditingDraft] = useState(null)
@@ -501,7 +503,7 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
 
   function updateQueue(entries) {
     if (guest) return
-    saveReceiptQueue(entries)
+    saveReceiptQueue(entries, localStorage, queueOwner)
     queueRef.current = entries
     setQueue(entries)
   }
@@ -580,6 +582,10 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
 
   async function syncQueueEntries({ includeFailed = true, automatic = false } = {}) {
     if (guest) return
+    if (offlineUntil) {
+      if (!automatic) notify('warning', 'Nota belum terkirim.', 'Tunggu verifikasi akun saat koneksi kembali.')
+      return
+    }
     const hasPending = queueRef.current.some((entry) => includeFailed || !entry?.receipt?.failed)
     if (!hasPending) return
     await mutate(async () => {
@@ -630,7 +636,7 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
       window.removeEventListener('online', online)
       window.removeEventListener('offline', offline)
     }
-  }, [guest])
+  }, [guest, offlineUntil])
 
   const receipts = [
     ...queue.filter(({ payload }) => !savedReceipts.some((receipt) => receipt.clientId === payload.clientId)).map(({ receipt }) => receipt),
@@ -821,7 +827,7 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
       }
       const entry = { payload, receipt }
       updateQueue(upsertReceiptQueueEntry(queueRef.current, entry))
-      if (!navigator.onLine) {
+      if (offlineUntil || !navigator.onLine) {
         setLoadError('Server tidak dapat dijangkau.')
         openView('new')
         notify('warning', 'Nota tersimpan di antrean perangkat.', 'Buka menu Sinkron saat koneksi kembali.')
@@ -989,13 +995,15 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
         <main className="nota-content">
           {loading && <p className="nota-message" role="status">Memuat data toko…</p>}
           {guest && loadError && <p className="nota-message" role="alert">Data tamu gagal dibaca. {loadError}</p>}
-          {!guest && !loading && (!isOnline || loadError) && <div className="nota-draft-stock-notice" role="status">
+          {offlineUnavailable && <p className="nota-message" role="status">Akses offline belum aktif. Masuk ulang saat online untuk mengaktifkannya.</p>}
+          {!guest && !loading && (offlineUntil || !isOnline || loadError) && <div className="nota-draft-stock-notice" role="status">
             <Icon name="info" />
             <div>
               <strong>Mode offline</strong>
               <p>{catalogAt ? 'Stok dan harga terakhir diterima ' + formatBackupDate(new Date(catalogAt)) + '. Nota baru masuk antrean.'
                 : 'Katalog belum tersimpan. Sambungkan ke server untuk memuat produk dan pelanggan.'}</p>
-              {loadError && <button className="nota-text-button" onClick={() => refreshAndSync()}>Coba sambungkan lagi</button>}
+              {offlineUntil && <p>Akses offline sampai {formatBackupDate(new Date(offlineUntil))}. Akun akan diperiksa sebelum sinkronisasi.</p>}
+              {loadError && !offlineUntil && <button className="nota-text-button" onClick={() => refreshAndSync()}>Coba sambungkan lagi</button>}
             </div>
           </div>}
           {cacheError && isOnline && !loadError && <p className="nota-message nota-backup-error" role="alert">Katalog belum bisa disimpan untuk penggunaan offline di browser ini.</p>}
@@ -1298,6 +1306,15 @@ function AccountView({ account, setAccount, signOut, profile, editProfile, notif
     try {
       await apiRequest('/api/auth/password', 'PUT', { currentPassword: form.get('currentPassword'), newPassword: form.get('newPassword') })
       formElement.reset()
+      if (offlineAuth) {
+        try {
+          await offlineAuth.forget(account.id)
+          await offlineAuth.enroll(account, form.get('newPassword'))
+        } catch {
+          notify('warning', 'Password diganti.', 'Akses offline gagal diperbarui. Masuk ulang saat online.')
+          return
+        }
+      }
       notify('success', 'Password diganti.', 'Perangkat lain yang memakai akun ini sudah dikeluarkan.')
     } catch (error) {
       notify('error', 'Password belum diganti.', error.message)

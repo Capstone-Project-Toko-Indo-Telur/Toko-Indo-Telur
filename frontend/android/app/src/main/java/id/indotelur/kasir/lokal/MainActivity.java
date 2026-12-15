@@ -7,6 +7,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle state) {
         registerPlugin(KasirDevice.class);
+        registerPlugin(OfflineVault.class);
         registerPlugin(ThermalPrinter.class);
         super.onCreate(state);
     }
