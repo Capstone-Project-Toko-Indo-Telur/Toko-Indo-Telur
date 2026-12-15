@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { availableCatalog } from '../src/offlineCatalog.js'
 import {
   dashboardRequest,
   readReceiptQueue,
@@ -48,6 +49,56 @@ function makeQueueEntry(clientId, overrides = {}) {
     },
   }
 }
+
+test('only ready receipts reserve stock across restart, editing and cancellation', () => {
+  const storage = createMemoryStorage()
+  const items = [{ key: '1', stock: 100 }, { key: '2', stock: 8 }]
+  const ready = (id, quantity) => makeQueueEntry(id, { payload: { items: [{ key: '1', quantity }] } })
+  const a = ready('a', 50)
+  const b = ready('b', 50)
+  const draft = makeQueueEntry('d', { payload: { status: 'draft' } })
+  saveReceiptQueue([a, b, draft], storage, 'cashier')
+  const queue = readReceiptQueue(storage, 'cashier')
+  const available = (entries, editingId) => availableCatalog(items, entries, editingId)[0].available
+  assert.equal(available(queue), 0)
+  assert.equal(available(queue, 'a'), 50)
+  assert.equal(available([a, a, draft]), 50)
+  assert.equal(available(upsertReceiptQueueEntry(queue, ready('b', 20))), 30)
+  assert.equal(available(removeReceiptQueueEntry(queue, 'b')), 50)
+  assert.equal(available([draft]), 100)
+  assert.equal(availableCatalog(items, queue)[1].available, 8)
+  assert.equal(items[0].stock, 100)
+})
+
+test('fractional quantities are exact and a smaller catalog cannot result in negative stock', () => {
+  const queue = [0.1, 0.2].map((quantity, id) => makeQueueEntry(String(id), {
+    payload: { items: [{ key: '1', quantity }] },
+  }))
+  const [item] = availableCatalog([{ key: '1', stock: 0.301 }], queue)
+  assert.equal(item.reserved, 0.3)
+  assert.equal(item.available, 0.001)
+  assert.equal(availableCatalog([{ key: '1', stock: 0.1 }], queue)[0].available, 0)
+})
+
+test('sync retains reservations until refreshed stock arrives and releases rejected orders', async () => {
+  let queue = ['ok', 'conflict', 'timeout'].map(id => makeQueueEntry(id, { receipt: { unsent: true } }))
+  const result = await syncQueuedReceipts({
+    readQueue: () => queue,
+    writeQueue: entries => { queue = entries },
+    deferRemoval: true,
+    sendReceipt: async ({ clientId }) => {
+      if (clientId === 'conflict') throw Object.assign(new Error('Stok kurang'), { status: 409 })
+      if (clientId === 'timeout') throw Object.assign(new Error('Timeout'), { offline: true })
+    },
+  })
+  assert.equal(result.syncedCount, 1)
+  assert.equal(result.failedCount, 1)
+  assert.equal(result.pendingCount, 1)
+  assert.equal(queue.some(entry => entry.receipt.unsent), false)
+  assert.equal(availableCatalog([{ key: '1', stock: 10 }], queue)[0].available, 6)
+  queue = removeReceiptQueueEntry(queue, 'ok')
+  assert.equal(availableCatalog([{ key: '1', stock: 8 }], queue)[0].available, 6)
+})
 
 test('offline queue persists across browser reopen and keeps clientId consistent', () => {
   const storage = createMemoryStorage()

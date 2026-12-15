@@ -400,6 +400,7 @@
 .nota-products-table td:nth-child(2) { color: var(--nota-muted); }
 .nota-product-stock { display: inline-block; border-radius: 19px; padding: 5px 12px; background: #edf2f2; font-weight: 600; }
 .nota-product-stock.nota-sync-pending { background: #fff2da; }
+.nota-reserved { display: block; margin-top: 3px; color: #86520a; font-size: .85em; font-weight: 500; }
 .nota-page .nota-product-actions .nota-delete { color: #b3291e; }
 .nota-item-oil { background: #fbf4d9; color: #876a0f; }
 .nota-item-candy { background: #fbeaec; color: #a13954; }

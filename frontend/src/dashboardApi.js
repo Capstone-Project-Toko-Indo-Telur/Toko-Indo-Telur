@@ -73,6 +73,7 @@ export async function syncQueuedReceipts({
   writeQueue = saveReceiptQueue,
   sendReceipt = (payload, signal) => dashboardRequest('/receipts', 'POST', payload, signal),
   includeFailed = true,
+  deferRemoval = false,
   timeoutMs = 10000,
   lock = defaultSyncLock,
   onQueueChange,
@@ -87,15 +88,23 @@ export async function syncQueuedReceipts({
       (entry) => entry?.payload?.clientId && (includeFailed || !entry?.receipt?.failed),
     )
 
-    let syncedCount = 0
+    const synced = new Set()
     let stoppedOffline = false
 
     for (const entry of candidates) {
       const clientId = entry.payload.clientId
+      // Once a request starts, a timeout cannot tell us whether it was accepted.
+      if (entry.receipt.unsent || entry.receipt.failed) {
+        const sending = { ...entry, receipt: { ...entry.receipt, unsent: false, failed: false, syncError: '' } }
+        writeQueue(upsertReceiptQueueEntry(readQueue(), sending))
+      }
       try {
         const signal = typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(timeoutMs) : undefined
         await sendReceipt(entry.payload, signal)
-        syncedCount += 1
+        synced.add(clientId)
+        // The dashboard reconciles by clientId when it receives fresh stock.
+        // If the connection drops before then, keep the local reservation.
+        if (deferRemoval) continue
         const nextQueue = removeReceiptQueueEntry(readQueue(), clientId)
         writeQueue(nextQueue)
         onQueueChange?.(nextQueue)
@@ -125,13 +134,13 @@ export async function syncQueuedReceipts({
       }
     }
 
-    const remaining = readQueue()
+    const remaining = readQueue().filter(entry => !synced.has(entry.payload.clientId))
     const failedCount = remaining.filter((entry) => entry?.receipt?.failed).length
     const pendingCount = remaining.length - failedCount
 
     return {
       totalAttempted: candidates.length,
-      syncedCount,
+      syncedCount: synced.size,
       failedCount,
       pendingCount,
       remaining,

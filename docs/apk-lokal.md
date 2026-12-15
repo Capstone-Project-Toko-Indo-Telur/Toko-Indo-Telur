@@ -8,14 +8,16 @@ Versi online dan lokal bisa dipasang berdampingan. Masing-masing menyimpan sesi,
 
 Untuk membuat ulang APK uji online dari folder `frontend`, jalankan `npm.cmd run apk:online`. Gunakan kunci debug yang sama untuk pembaruan APK uji. Untuk distribusi resmi, siapkan kunci penandatanganan rilis. Gunakan skrip npm sesuai target setiap kali melakukan build karena Capacitor menyalin tampilan dan alamat server ke aset Android saat sinkronisasi.
 
-## Login akun toko tanpa internet di APK 1.5
+## Login akun toko tanpa internet di APK 1.6
 
 Saat password diganti, perangkat lain bisa melanjutkan pekerjaan selama izin offline masih berlaku. Reset lewat OTP mencabut semua sesi. Ketika tersambung kembali, APK memeriksa sesi sebelum mengirim antrean. Jika server menolak sesi, APK menghapus akses offline akun tersebut. Masuk online dengan password terbaru menggunakan akun yang sama agar nota yang tertunda bisa dikirim. Perangkat aktif juga memeriksa sesi saat aplikasi kembali dibuka dan setiap menit saat online.
 
 1. Pasang pembaruan tanpa menghapus aplikasi. Jika sudah masuk dari versi lama, selesaikan sinkronisasi, keluar, lalu masuk lagi dengan username dan password saat server bisa dijangkau. Tunggu hingga produk dan pelanggan tampil.
 2. Untuk menguji, keluar, nyalakan mode pesawat, lalu masuk dengan akun tadi. Login offline berlaku 7 hari sejak login online terakhir di HP dan aplikasi yang sama. Membuka kembali aplikasi atau login offline tidak memperpanjang masa berlaku. Lima percobaan salah mengunci login offline akun itu selama 15 menit.
-3. Buat nota dari katalog terakhir. Nota yang tersimpan masuk ke antrean akun tersebut. Stok di server baru diperbarui setelah sinkronisasi berhasil.
+3. Buat nota dari katalog terakhir. Nota **Siap diantar** langsung mengurangi stok tersedia untuk akun tersebut di perangkat ini. Jumlah yang masih menunggu ditampilkan sebagai **di antrean**. Draft tidak mengurangi stok. Untuk membatalkan nota yang belum pernah dikirim, buka **Sinkron → Hapus dari antrean**. Stok tersedia langsung kembali.
 4. Saat koneksi kembali, aplikasi memeriksa sesi server. Jika sesi masih valid dan akunnya cocok, sinkronisasi berjalan otomatis. Jika sebelumnya sudah keluar atau sesi berakhir, masuk online dengan akun yang sama. Keranjang yang sedang diedit tetap tersedia selama aplikasi tidak ditutup dan akun yang sama digunakan. Periksa menu **Sinkron** untuk melihat hasilnya.
+
+Stok server berubah ketika server menerima nota siap diantar. Perangkat lain masih bisa memakai stok yang sama saat HP ini offline. Jika server menolak nota, pengurangan sementara dilepas. Buka **Sinkron → Tinjau nota** untuk menyesuaikan pesanan. Jika koneksi terputus saat mengirim, tunggu konfirmasi server sebelum menganggap stok tersedia kembali.
 
 Aplikasi menyimpan data verifikasi password yang dienkripsi menggunakan kunci Android Keystore. Password asli tidak disimpan oleh aplikasi. Keluar menutup sesi, tetapi tetap mengizinkan login offline dengan password selama masa berlaku. Perubahan password dari perangkat lain tidak bisa diketahui selama HP terputus. Pakai fitur ini hanya di HP tepercaya dan gunakan kunci layar.
 

@@ -15,7 +15,7 @@ import {
   syncQueuedReceipts,
   upsertReceiptQueueEntry,
 } from './dashboardApi.js'
-import { readOfflineCatalog, saveOfflineCatalog } from './offlineCatalog.js'
+import { availableCatalog, readOfflineCatalog, saveOfflineCatalog } from './offlineCatalog.js'
 import { offlineAuth } from './offlineAuth.js'
 
 const productIcons = [
@@ -286,11 +286,11 @@ function ItemCard({ item, quantity, setQuantity }) {
         <div><h2>{item.name}</h2><strong>{money(item.price)}</strong> <span className="nota-muted">/ {item.unit}</span></div>
       </div>
       <div className="nota-item-controls">
-        <span className="nota-muted">Stok {item.stock} {item.unit}</span>
+        <span className="nota-muted">Stok {item.available} {item.unit}{item.reserved > 0 && <small className="nota-reserved">{item.reserved} {item.unit} di antrean</small>}</span>
         <div className="nota-quantity">
           <button type="button" aria-label={'Kurangi ' + item.name} disabled={!quantity} onClick={() => setQuantity(Math.max(0, quantity - 1))}>−</button>
           <output aria-label={'Jumlah ' + item.name}>{quantity}</output>
-          <button type="button" className="nota-primary" aria-label={'Tambah ' + item.name} disabled={quantity >= item.stock} onClick={() => setQuantity(Math.min(quantity + 1, item.stock))}>+</button>
+          <button type="button" className="nota-primary" aria-label={'Tambah ' + item.name} disabled={quantity >= item.available} onClick={() => setQuantity(Math.min(quantity + 1, item.available))}>+</button>
         </div>
       </div>
     </article>
@@ -578,8 +578,8 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
   }
 
   async function syncQueueEntries({ includeFailed = true, automatic = false } = {}) {
-    if (offlineUntil) {
-      if (!automatic) notify('warning', 'Nota belum terkirim.', 'Tunggu verifikasi akun saat koneksi kembali.')
+    if (offlineUntil || !navigator.onLine) {
+      if (!automatic) notify('warning', 'Nota belum terkirim.', 'Tunggu koneksi dan verifikasi akun sebelum menyinkronkan.')
       return
     }
     const hasPending = queueRef.current.some((entry) => includeFailed || !entry?.receipt?.failed)
@@ -588,10 +588,15 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
       const result = await syncQueuedReceipts({
         readQueue: () => queueRef.current,
         writeQueue: updateQueue,
+        deferRemoval: true,
         includeFailed,
       })
       if (result.totalAttempted === 0) return
-      await refresh()
+      const snapshot = await refresh()
+      if (!snapshot && result.syncedCount) {
+        notify('warning', 'Stok belum diperbarui.', 'Nota terkirim tetap di antrean sampai data server dimuat kembali.')
+        return
+      }
       if (!result.failedCount && !result.pendingCount) {
         if (result.syncedCount > 0) {
           notify('success', 'Sinkronisasi berhasil.', result.syncedCount + ' nota terkirim ke server.')
@@ -642,7 +647,7 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
   )
   const customerPickerPage = usePagination(matched, 6, query.trim().toLocaleLowerCase('id-ID'))
   const pendingCount = receipts.filter((receipt) => syncStatus(receipt) !== 'success').length
-  const availableItems = items.filter((item) => !item.archived)
+  const availableItems = availableCatalog(items.filter(item => !item.archived), queue, reviewingQueued?.payload.clientId)
   const activeReceipt = receipts.find((receipt) => receipt.number === receiptNumber)
   const searchItem = itemQuery.trim().toLocaleLowerCase('id-ID')
   const visibleItems = availableItems.filter((item) => {
@@ -700,7 +705,7 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
     chooseCustomer(receipt.customer)
     setReviewingQueued(entry)
     setSaveAs(receipt.status)
-    const adjusted = adjustDraftStock(receipt.quantities, items, receipt.lines)
+    const adjusted = adjustDraftStock(receipt.quantities, availableCatalog(items, queue, entry.payload.clientId), receipt.lines)
     setQuantities(adjusted.quantities)
     setDraftStockNotice(adjusted)
     setNotice('Tinjau kembali nota ' + receipt.number + ' sebelum dikirim. Harga mengikuti katalog saat ini.')
@@ -750,7 +755,7 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
     chooseCustomer(receipt.customer)
     setEditingDraft(receipt)
     setSaveAs('draft')
-    const adjusted = adjustDraftStock(receipt.quantities, catalog, receipt.lines)
+    const adjusted = adjustDraftStock(receipt.quantities, availableCatalog(catalog, queueRef.current), receipt.lines)
     setQuantities(adjusted.quantities)
     setDraftStockNotice(adjusted)
     if (receipt.local) setNotice('Sinkronkan draft ini sebelum menyimpan perubahan.')
@@ -770,6 +775,14 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
 
   async function saveReceipt() {
     await mutate(async () => {
+      const adjusted = adjustDraftStock(quantities, availableItems, selectedItems)
+      if (adjusted.removed.length || adjusted.reduced.length) {
+        setQuantities(adjusted.quantities)
+        setDraftStockNotice(adjusted)
+        setStep(1)
+        window.scrollTo(0, 0)
+        return
+      }
       const lines = selectedItems.map(({ key, name, unit, quantity, price }) => ({ key, name, unit, quantity, price }))
       const items = lines.map(({ key, quantity, price }) => ({ key, quantity, price }))
       if (editingDraft) {
@@ -782,7 +795,7 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
             const current = await refresh()
             const draft = current?.receipts.find((entry) => entry.number === editingDraft.number)
             if (draft?.status === 'draft') {
-              const adjusted = adjustDraftStock(quantities, current.items, editingDraft.lines)
+              const adjusted = adjustDraftStock(quantities, availableCatalog(current.items, queueRef.current), editingDraft.lines)
               if (adjusted.removed.length || adjusted.reduced.length) {
                 setQuantities(adjusted.quantities)
                 setDraftStockNotice(adjusted)
@@ -812,12 +825,14 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
         date: reviewingQueued?.receipt.date ?? historyDate(), time: reviewingQueued?.receipt.time ?? formatTime(now),
         customer, total, status: saveAs, quantities, lines, pending: true, local: true, failed: false,
       }
-      const entry = { payload, receipt }
+      const unsent = Boolean(offlineUntil || !navigator.onLine)
+      const entry = { payload, receipt: { ...receipt, unsent } }
       updateQueue(upsertReceiptQueueEntry(queueRef.current, entry))
-      if (offlineUntil || !navigator.onLine) {
+      if (unsent) {
         setLoadError('Server tidak dapat dijangkau.')
         openView('new')
-        notify('warning', 'Nota tersimpan di antrean perangkat.', 'Buka menu Sinkron saat koneksi kembali.')
+        notify('warning', 'Nota tersimpan di antrean perangkat.', saveAs === 'ready'
+          ? 'Stok tersedia di perangkat ini sudah dikurangi sementara.' : 'Draft tidak mengurangi stok.')
         return
       }
       let saved
@@ -841,7 +856,7 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
         notify('warning', 'Nota tersimpan di antrean perangkat.', 'Buka menu Sinkron saat koneksi kembali.')
         return
       }
-      updateQueue(removeReceiptQueueEntry(queueRef.current, clientId))
+      // Remove the reservation only together with the server stock in applySnapshot.
       const updated = await refresh()
       if (saveAs === 'ready' && updated) {
         openView('history')
@@ -907,7 +922,11 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
   async function discardReceipt(number) {
     if (!await askConfirmation('Hapus nota dari antrean?', 'Hapus nota ' + number + ' dari antrean perangkat ini?')) return
     return mutate(() => {
-      updateQueue(queueRef.current.filter(({ receipt }) => receipt.number !== number))
+      const entry = queueRef.current.find(({ receipt }) => receipt.number === number)
+      if (!entry || !(entry.receipt.failed || entry.receipt.unsent)) {
+        throw new Error('Status nota sudah berubah. Periksa kembali antrean.')
+      }
+      updateQueue(removeReceiptQueueEntry(queueRef.current, entry.payload.clientId))
       notify('success', 'Nota dihapus dari antrean.', number)
     }, 'Nota gagal dihapus dari antrean.')
   }
@@ -1006,8 +1025,8 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
           </div>}
 
           {notice && <p className="nota-message" role="status">{notice}</p>}
-          {view === 'new' && (editingDraft || reviewingQueued) && draftStockNotice &&
-            <DraftStockNotice changes={draftStockNotice} queued={Boolean(reviewingQueued)} />}
+          {view === 'new' && draftStockNotice &&
+            <DraftStockNotice changes={draftStockNotice} draft={Boolean(editingDraft)} />}
 
           {view === 'new' && step === 0 && (
             <>
@@ -1089,7 +1108,7 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
               <form className="nota-order-panel nota-save" onSubmit={(event) => { event.preventDefault(); saveReceipt() }}>
                 <fieldset>
                   <legend>Simpan sebagai</legend>
-                  <label><input type="radio" name="nota-status" value="ready" checked={saveAs === 'ready'} onChange={() => setSaveAs('ready')} /><span><strong>Siap diantar</strong><small>Stok langsung berkurang.</small></span></label>
+                  <label><input type="radio" name="nota-status" value="ready" checked={saveAs === 'ready'} onChange={() => setSaveAs('ready')} /><span><strong>Siap diantar</strong><small>Stok tersedia langsung berkurang di perangkat ini.</small></span></label>
                   <label><input type="radio" name="nota-status" value="draft" checked={saveAs === 'draft'} onChange={() => setSaveAs('draft')} /><span><strong>Draft</strong><small>Belum final. Stok belum berkurang.</small></span></label>
                 </fieldset>
                 <Total total={total} />
@@ -1110,7 +1129,7 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
             repeat={(entry, receipt) => {
               openView('new')
               chooseCustomer(entry)
-              setQuantities(Object.fromEntries(availableItems.map((item) => [itemKey(item), Math.min(item.stock, readQuantity(receipt.quantities, itemKey(item)))])))
+              setQuantities(Object.fromEntries(availableItems.map((item) => [itemKey(item), Math.min(item.available, readQuantity(receipt.quantities, itemKey(item)))])))
               setNotice('Periksa barang dan jumlah sebelum menyimpan nota baru.')
             }} />}
           {view === 'finance' && <FinanceView receipts={savedReceipts} entries={incomeEntries} add={addIncome} remove={removeIncome}
@@ -1157,26 +1176,26 @@ function adjustDraftStock(quantities, items, lines = []) {
     if (quantity <= 0) continue
     const item = catalog.get(key)
     const name = item?.name ?? names.get(key) ?? 'Produk #' + key
-    if (!item || item.archived || item.stock <= 0) {
+    if (!item || item.archived || item.available <= 0) {
       adjusted.removed.push(name + (!item || item.archived ? ' (tidak aktif)' : ' (stok habis)'))
       continue
     }
-    adjusted.quantities[key] = Math.min(quantity, item.stock)
-    if (quantity > item.stock) adjusted.reduced.push(name + ' (' + quantity + ' → ' + item.stock + ' ' + item.unit + ')')
+    adjusted.quantities[key] = Math.min(quantity, item.available)
+    if (quantity > item.available) adjusted.reduced.push(name + ' (' + quantity + ' → ' + item.available + ' ' + item.unit + ')')
   }
   return adjusted
 }
 
-function DraftStockNotice({ changes, queued }) {
+function DraftStockNotice({ changes, draft }) {
   if (!changes.removed.length && !changes.reduced.length) return null
   return (
     <div className="nota-draft-stock-notice" role="status">
       <Icon name="info" />
       <div>
-        <strong>Barang di {queued ? 'nota' : 'draft'} disesuaikan</strong>
+        <strong>Barang di {draft ? 'draft' : 'nota'} disesuaikan</strong>
         {changes.removed.length > 0 && <p>Dihapus dari keranjang karena stok habis atau produk tidak aktif: {changes.removed.join(', ')}.</p>}
         {changes.reduced.length > 0 && <p>Jumlah dikurangi sesuai stok tersedia: {changes.reduced.join(', ')}.</p>}
-        <p>{queued ? 'Simpan nota untuk mengirim ulang dengan perubahan ini.' : 'Simpan nota untuk menerapkan perubahan pada draft.'}</p>
+        <p>{draft ? 'Simpan nota untuk menerapkan perubahan pada draft.' : 'Periksa kembali jumlah barang sebelum menyimpan nota.'}</p>
       </div>
     </div>
   )
@@ -1547,8 +1566,8 @@ function SyncView({ receipts, lastSync, sync, discard, review, busy, syncing }) 
             <li key={receipt.number}>
               <div><strong><code>{receipt.number}</code> · {receipt.customer.name}</strong><p>{day}, {receipt.time} · {money(receipt.total)}</p>{receipt.syncError && <p>{receipt.syncError}</p>}</div>
               <div><span className={'nota-sync-badge nota-sync-' + status}><Icon name={icon} />{status === 'success' ? 'Tersinkron' : label}</span>
-                {receipt.local && receipt.failed && <div className="nota-queue-actions">
-                  <button className="nota-text-button" disabled={busy} onClick={() => review(receipt)}>Tinjau nota</button>
+                {receipt.local && (receipt.failed || receipt.unsent) && <div className="nota-queue-actions">
+                  {receipt.failed && <button className="nota-text-button" disabled={busy} onClick={() => review(receipt)}>Tinjau nota</button>}
                   <button className="nota-text-button" disabled={busy} onClick={() => discard(receipt.number)}>Hapus dari antrean</button>
                 </div>}
               </div>
@@ -1759,6 +1778,7 @@ function ProductDialog({ item, items, customUnits, addUnit, save, close, busy, s
           <div className="nota-product-measures">
             <UnitDropdown options={units} value={unit} change={setUnit} add={() => setAddingUnit(true)} button={unitButton} />
             <label>Stok
+              {item.reserved > 0 && <small>Stok server sebelum dikurangi {item.reserved} {item.unit} di antrean.</small>}
               <input name="stock" type="number" min="0" max="99999999999.999" step="0.001" defaultValue={item.stock ?? 0} required />
             </label>
           </div>
@@ -1801,9 +1821,9 @@ function ProductsView({ items, customUnits, addUnit, save, archive, busy, saving
   const [query, setQuery] = useState('')
   const [lowOnly, setLowOnly] = useState(false)
   const [editor, setEditor] = useState(null)
-  const lowStockCount = items.filter((item) => item.stock <= 5).length
+  const lowStockCount = items.filter((item) => item.available <= 5).length
   const search = query.trim().toLocaleLowerCase('id-ID')
-  const visible = items.filter((item) => item.name.toLocaleLowerCase('id-ID').includes(search) && (!lowOnly || item.stock <= 5))
+  const visible = items.filter((item) => item.name.toLocaleLowerCase('id-ID').includes(search) && (!lowOnly || item.available <= 5))
   const productsPage = usePagination(visible, 10, JSON.stringify([search, lowOnly]))
 
   function openEditor(item) {
@@ -1849,7 +1869,9 @@ function ProductsView({ items, customUnits, addUnit, save, archive, busy, saving
                 <th scope="row"><span className="nota-product-name"><ItemIcon item={item} />{item.name}</span></th>
                 <td>{item.unit}</td>
                 <td><strong>{money(item.price)}</strong></td>
-                <td><span className={'nota-product-stock' + (item.stock <= 5 ? ' nota-sync-pending' : '')}>{item.stock} {item.unit}</span></td>
+                <td><span className={'nota-product-stock' + (item.available <= 5 ? ' nota-sync-pending' : '')}>{item.available} {item.unit}</span>
+                  {item.reserved > 0 && <small className="nota-reserved">{item.reserved} {item.unit} di antrean</small>}
+                </td>
                 <td><div className="nota-product-actions">
                   <button className="nota-text-button" aria-label={'Ubah ' + item.name} aria-haspopup="dialog" onClick={() => openEditor(item)}><Icon name="edit" /> Ubah</button>
                   <button className="nota-text-button nota-delete" disabled={busy} aria-label={'Hapus ' + item.name} onClick={async () => {
