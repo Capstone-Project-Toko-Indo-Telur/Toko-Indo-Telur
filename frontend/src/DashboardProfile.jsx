@@ -12,9 +12,9 @@ const defaultProfile = {
   photo: '',
 }
 
-export function readDashboardProfile(guest = false) {
+export function readDashboardProfile() {
   try {
-    const saved = JSON.parse(localStorage.getItem(guest ? profileKey + '-guest' : profileKey))
+    const saved = JSON.parse(localStorage.getItem(profileKey))
     const profile = { ...defaultProfile }
     for (const [key, , maxLength] of profileFields) {
       const value = saved?.[key]
@@ -32,8 +32,8 @@ export function readDashboardProfile(guest = false) {
   }
 }
 
-export function saveDashboardProfile(profile, guest = false) {
-  localStorage.setItem(guest ? profileKey + '-guest' : profileKey, JSON.stringify(profile))
+export function saveDashboardProfile(profile) {
+  localStorage.setItem(profileKey, JSON.stringify(profile))
 }
 
 export function ProfileAvatar({ profile }) {

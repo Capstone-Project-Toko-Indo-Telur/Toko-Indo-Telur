@@ -21,7 +21,7 @@ if (isReceiptPage && import.meta.env.PROD && !Capacitor.isNativePlatform() && 's
 createRoot(document.getElementById('root')).render(
   <StrictMode>
     <AuthGate>
-      {(session) => isReceiptPage || session.guest ? <ReceiptPage key={session.guest ? 'guest' : 'cashier'} initialView={isProductsPage ? 'products' : 'new'} {...session} /> : <App />}
+      {(session) => isReceiptPage ? <ReceiptPage initialView={isProductsPage ? 'products' : 'new'} {...session} /> : <App />}
     </AuthGate>
   </StrictMode>,
 )

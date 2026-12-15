@@ -164,9 +164,6 @@
 .login-link:hover:not(:disabled), .login-link:focus-visible { background: #1f4b4f1f; color: var(--login-side); text-decoration-color: var(--login-yolk); }
 .login-link:disabled { color: var(--login-muted); text-decoration: none; cursor: default; }
 .login-actions { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 7px 18px; }
-.login-guest { display: grid; gap: 6px; border-top: 1px solid #d8e1df; padding-top: 12px; }
-.login-guest button { min-height: 44px; border: 1px solid var(--login-side); border-radius: 10px; color: var(--login-side); background: white; font: inherit; font-weight: 600; cursor: pointer; }
-.login-guest small { color: var(--login-muted); text-align: center; }
 .login-form input[readonly] { background: #f2f6f6; color: var(--login-muted); }
 .login-form .login-otp { font-size: 27px; font-weight: 700; letter-spacing: .5em; text-align: center; padding-left: calc(16px + .5em); }
 .login-form .login-otp::placeholder { color: #b9c8c6; }

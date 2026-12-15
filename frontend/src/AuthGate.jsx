@@ -1,5 +1,4 @@
 import { Activity, useEffect, useState } from 'react'
-import { Capacitor } from '@capacitor/core'
 import './AuthGate.css'
 import { apiRequest, unauthorizedEvent } from './dashboardApi.js'
 import { restrictToOffline } from './apiFetch.js'
@@ -8,9 +7,6 @@ import { readDashboardProfile } from './DashboardProfile.jsx'
 
 const accountKey = 'indo-telur-account-v1'
 const logoutKey = 'indo-telur-logout-pending-v1'
-const guestSessionKey = 'indo-telur-guest-session-v1'
-const supportsGuest = Capacitor.getPlatform() === 'android' && Boolean(import.meta.env.VITE_ANDROID_API_ORIGIN)
-const guestAccount = { displayName: 'Tamu', username: 'tamu' }
 const expiredNotice = 'Sesi berakhir atau password berubah. Masuk online dengan password terbaru. Antrean nota tetap tersimpan.'
 const sessionRejected = error => [401, 403].includes(error.status)
 
@@ -63,7 +59,7 @@ function PasswordInput({ name, autoComplete, minLength }) {
   )
 }
 
-function LoginPage({ signIn, enterGuest, notice: initialNotice }) {
+function LoginPage({ signIn, notice: initialNotice }) {
   const [mode, setMode] = useState('login')
   const [email, setEmail] = useState('')
   const [username, setUsername] = useState('')
@@ -169,7 +165,7 @@ function LoginPage({ signIn, enterGuest, notice: initialNotice }) {
   const usernameField = (
     <label>Username
       <input name="username" value={username} onChange={(event) => setUsername(event.target.value)}
-        autoComplete="username" autoCapitalize="none" spellCheck="false" required autoFocus={!supportsGuest && mode !== 'reset'} readOnly={mode === 'reset'} />
+        autoComplete="username" autoCapitalize="none" spellCheck="false" required autoFocus={!offlineAuth && mode !== 'reset'} readOnly={mode === 'reset'} />
     </label>
   )
 
@@ -193,10 +189,6 @@ function LoginPage({ signIn, enterGuest, notice: initialNotice }) {
             {error && <p className="login-error" role="alert">{error}</p>}
             <button className="login-submit" type="submit" disabled={busy} aria-busy={busy}>{busy ? 'Memeriksa…' : 'Masuk'}</button>
             <button className="login-link" type="button" disabled={busy} onClick={() => go('forgot')}>Lupa password?</button>
-            {supportsGuest && <div className="login-guest">
-              <button type="button" disabled={busy} onClick={() => run(enterGuest)}>Masuk sebagai tamu</button>
-              <small>Tanpa internet. Data tamu hanya tersimpan di perangkat ini.</small>
-            </div>}
           </form>
         )}
         {mode === 'forgot' && (
@@ -237,12 +229,7 @@ function LoginPage({ signIn, enterGuest, notice: initialNotice }) {
 }
 
 function initialSession() {
-  if (supportsGuest) {
-    try {
-      if (localStorage.getItem(guestSessionKey) === 'active') return { status: 'guest' }
-    } catch {
-      return { status: 'signed-out', notice: 'Penyimpanan perangkat tidak tersedia.' }
-    }
+  if (offlineAuth) {
     const cached = readCachedAccount()
     if (!cached) return { status: 'signed-out' }
     if (cached.unlocked) return { status: 'checking' }
@@ -386,11 +373,6 @@ export default function AuthGate({ children }) {
     }
   }, [state])
 
-  function enterGuest() {
-    localStorage.setItem(guestSessionKey, 'active')
-    setState({ status: 'guest' })
-  }
-
   function updateAccount(account) {
     if (offlineAuth && account.username !== state.account.username) {
       offlineAuth.forget(state.account.id).catch(() => {})
@@ -400,11 +382,6 @@ export default function AuthGate({ children }) {
   }
 
   async function signOut() {
-    if (state.status === 'guest') {
-      localStorage.removeItem(guestSessionKey)
-      setState({ status: 'signed-out' })
-      return
-    }
     cacheAccount(null)
     await offlineAuth?.lock().catch(() => {})
     try {
@@ -418,8 +395,7 @@ export default function AuthGate({ children }) {
   }
 
   if (state.status === 'checking') return <p className="login-checking" role="status">Memeriksa sesi…</p>
-  if (state.status === 'signed-out') return <LoginPage signIn={signIn} enterGuest={enterGuest} notice={state.notice} />
-  if (state.status === 'guest') return children({ guest: true, account: guestAccount, signOut })
+  if (state.status === 'signed-out') return <LoginPage signIn={signIn} notice={state.notice} />
   // Suspend the cashier while reauthenticating. Only the same account resumes its cart.
   const locked = state.status === 'reauth'
   return <>
@@ -427,6 +403,6 @@ export default function AuthGate({ children }) {
       {children({ account: state.account, setAccount: updateAccount, signOut,
         offlineUntil: state.offlineUntil, offlineUnavailable: state.unavailable })}
     </Activity>
-    {locked && <LoginPage signIn={signIn} enterGuest={enterGuest} notice={state.notice} />}
+    {locked && <LoginPage signIn={signIn} notice={state.notice} />}
   </>
 }

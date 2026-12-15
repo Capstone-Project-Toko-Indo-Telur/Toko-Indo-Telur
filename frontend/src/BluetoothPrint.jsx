@@ -22,8 +22,8 @@ function readPrinter(key) {
   return null
 }
 
-export default function BluetoothPrint({ text, guest, notify, systemPrint, children }) {
-  const key = guest ? 'indo-telur-printer-guest' : 'indo-telur-printer'
+export default function BluetoothPrint({ text, notify, systemPrint, children }) {
+  const key = 'indo-telur-printer'
   const [saved, setSaved] = useState(() => readPrinter(key))
   const [devices, setDevices] = useState([])
   const [address, setAddress] = useState(saved?.address ?? '')
