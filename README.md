@@ -502,3 +502,6 @@ Ini catatan eksekusi sebelumnya, bukan suite yang dijalankan ulang saat pembarua
 ---
 
 Dibuat sebagai dokumentasi rencana **Capstone Asah 2026 – A26-CS201**, berdasarkan Project Plan revisi dan hasil wawancara/use case UMKM.
+
+### Provider email pada Railway
+Untuk koneksi HTTPS gunakan EMAIL_PROVIDER=brevo dan BREVO_API_KEY, BREVO_FROM_EMAIL, BREVO_FROM_NAME pada Railway Variables backend. Gmail SMTP tetap tersedia melalui EMAIL_PROVIDER=smtp untuk lokal. Tidak ada fallback otomatis. Lihat [panduan email](docs/auth-email.md); respons diterima provider bukan jaminan masuk inbox.
