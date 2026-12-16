@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from typing import Any, Sequence
 
 from rapidfuzz import fuzz
@@ -144,8 +145,15 @@ QUERY_STOPWORDS: frozenset[str] = frozenset(
         "ingin",
         "pengen",
         "pesan",
+        "beli",
         "belanja",
         "ambil",
+        "total",
+        "totalnya",
+        "subtotal",
+        "jadi",
+        "jadinya",
+        "semuanya",
         "butuh",
         "cari",
         "jual",
@@ -539,3 +547,121 @@ def match_product(
         matched_product=matched,
         active_product_count=len(active_products),
     )
+
+
+_UNIT_ALIAS_MAP: dict[str, str] = {
+    "kg": "kg",
+    "kilo": "kg",
+    "kilogram": "kg",
+    "rak": "rak",
+    "krat": "rak",
+    "papan": "rak",
+    "liter": "liter",
+    "ltr": "liter",
+    "l": "liter",
+    "dus": "dus",
+    "kardus": "dus",
+    "karung": "karung",
+    "sak": "karung",
+    "pouch": "pouch",
+    "kaleng": "kaleng",
+    "botol": "botol",
+    "btl": "botol",
+    "pcs": "pcs",
+    "biji": "pcs",
+    "buah": "pcs",
+    "bungkus": "bungkus",
+    "bks": "bungkus",
+    "pack": "pack",
+    "pak": "pack",
+    "renteng": "renteng",
+    "slop": "slop",
+    "bal": "bal",
+}
+
+_PURCHASE_TRIGGER_WORDS: frozenset[str] = frozenset(
+    {"beli", "ambil", "order", "pesan", "total", "totalnya", "subtotal", "jadi", "jadinya", "kalau", "kalo"}
+)
+_QTY_UNIT_RE = re.compile(r"\b(\d+(?:[.,]\d{1,2})?)\s*([a-z]+)\b", re.IGNORECASE)
+_VERB_QTY_RE = re.compile(
+    r"\b(?:beli|ambil|order|pesan|kalau|kalo|total|totalnya|subtotal)\s+(\d+(?:[.,]\d{1,2})?)\b",
+    re.IGNORECASE,
+)
+
+
+def _canonical_unit(unit_token: str) -> str:
+    cleaned = unit_token.strip().lower()
+    return _UNIT_ALIAS_MAP.get(cleaned, cleaned)
+
+
+def _extract_product_pack_sizes(product_name: str) -> set[tuple[Decimal, str]]:
+    """Extract packaging size pairs (e.g. (5, 'kg') from 'Beras Medium 5 kg')."""
+    sizes: set[tuple[Decimal, str]] = set()
+    lowered = product_name.lower()
+    for num_str, unit_str in _QTY_UNIT_RE.findall(lowered):
+        try:
+            qty_val = Decimal(num_str.replace(",", "."))
+        except InvalidOperation:
+            continue
+        sizes.add((qty_val.normalize(), _canonical_unit(unit_str)))
+    return sizes
+
+
+def extract_requested_quantity(
+    message: str,
+    product: MatchedProductInfo | None,
+) -> Decimal | None:
+    """Deterministically extract a multi-unit purchase quantity (>0, !=1) without confusing pack sizes.
+
+    Examples:
+    - "harga beras 5kg brp?" on "Beras Medium 5 kg" (unit="karung") -> None (package size)
+    - "harga gula pasir 1 kg berapa?" on "Gula Pasir 1 kg" (unit="kg") -> None (qty == 1 / pack size)
+    - "kalau beli 5 kg berapa?" on "Gula Pasir 1 kg" (unit="kg") -> Decimal("5")
+    - "harga 3 rak telur berapa?" on "Telur Ayam Ras 1 Rak" (unit="rak") -> Decimal("3")
+    """
+    if product is None or not message or not message.strip():
+        return None
+
+    lowered = message.lower()
+    norm_tokens = set(normalize_text(message).split())
+    has_purchase_trigger = bool(norm_tokens.intersection(_PURCHASE_TRIGGER_WORDS))
+    product_unit = _canonical_unit(product.unit)
+    pack_sizes = _extract_product_pack_sizes(product.name)
+
+    candidate: Decimal | None = None
+
+    # 1. Explicit "<qty> <unit>" matching the product's selling unit
+    for num_str, unit_str in _QTY_UNIT_RE.findall(lowered):
+        canon_unit = _canonical_unit(unit_str)
+        if canon_unit != product_unit:
+            continue
+        try:
+            qty_val = Decimal(num_str.replace(",", "."))
+        except InvalidOperation:
+            continue
+        # Skip package size mentioned inside product name unless preceded by purchase multiplier verb
+        if (qty_val.normalize(), canon_unit) in pack_sizes and not has_purchase_trigger:
+            continue
+        candidate = qty_val
+        break
+
+    # 2. Explicit purchase trigger followed by bare number ("kalau beli 5 berapa?")
+    if candidate is None:
+        match = _VERB_QTY_RE.search(lowered)
+        if match:
+            try:
+                qty_val = Decimal(match.group(1).replace(",", "."))
+                # Make sure this bare number isn't followed by a different unit (e.g. "beli 500 gram")
+                after_slice = lowered[match.end() :].lstrip()
+                next_word = after_slice.split()[0] if after_slice else ""
+                next_word_clean = re.sub(r"[^a-z]", "", next_word)
+                if not next_word_clean or next_word_clean not in _UNIT_ALIAS_MAP or _canonical_unit(next_word_clean) == product_unit:
+                    candidate = qty_val
+            except InvalidOperation:
+                candidate = None
+
+    if candidate is None:
+        return None
+    if candidate <= 0 or candidate == Decimal("1") or candidate > Decimal("10000"):
+        return None
+    return candidate.normalize()

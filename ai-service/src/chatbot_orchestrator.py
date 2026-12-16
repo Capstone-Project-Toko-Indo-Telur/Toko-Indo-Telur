@@ -269,4 +269,7 @@ class ChatbotOrchestrator:
             data_source=data_source,
             history_messages_count=history_count,
             context_product_reused=context_product_reused,
+            requested_quantity=reply_data.requested_quantity,
+            estimated_subtotal=reply_data.estimated_subtotal,
+            formatted_subtotal=reply_data.formatted_subtotal,
         )

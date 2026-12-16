@@ -190,6 +190,9 @@ class SuggestReplyData(BaseModel):
     matched_product: MatchedProductInfo | None = None
     auto_reply_stock_enabled: bool
     disclaimer_included: bool
+    requested_quantity: float | None = None
+    estimated_subtotal: float | None = None
+    formatted_subtotal: str | None = None
 
 
 class ChatbotRespondRequest(BaseModel):
@@ -241,6 +244,9 @@ class ChatbotRespondData(BaseModel):
     data_source: DataSource
     history_messages_count: int = 0
     context_product_reused: bool = False
+    requested_quantity: float | None = None
+    estimated_subtotal: float | None = None
+    formatted_subtotal: str | None = None
 
 
 class HealthData(BaseModel):
