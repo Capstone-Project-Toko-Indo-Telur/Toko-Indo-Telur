@@ -2116,6 +2116,10 @@ function ReceiptDetail({ receipt, items, profile, back, updateStatus, busy, noti
             {isAndroid && <button className="nota-text-button" onClick={systemPrint}>Cetak lewat browser</button>}
           </>}
         <div className="nota-order-panel nota-detail-bar">
+          {!receipt.local && receipt.status === 'delivered' && <section className="nota-detail-status">
+            <h2>Status</h2>
+            <p><strong className="nota-sync-badge nota-sync-success"><Icon name="truck" /> Barang sudah diantar</strong></p>
+          </section>}
           {!receipt.local && receipt.status !== 'delivered' && <section className="nota-detail-status">
             <h2>Ubah status</h2>
             <div>
