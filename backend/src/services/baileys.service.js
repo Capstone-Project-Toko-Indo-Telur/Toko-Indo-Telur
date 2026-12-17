@@ -72,15 +72,49 @@ export function getBaileysRuntimeConfig() {
   const receiveEnabled = receiveRaw
     ? ["true", "1", "yes", "on"].includes(receiveRaw)
     : true;
+  const pairingPhone = (process.env.WHATSAPP_PAIRING_PHONE || "").trim();
 
   return {
     enabled: wa.provider === "baileys",
     provider: wa.provider,
     sessionDir,
     pairingEnabled,
+    pairingPhone,
+    pairingPhoneValid: !pairingPhone || /^[1-9][0-9]{6,14}$/.test(pairingPhone),
     receiveEnabled,
     maxMessageAgeSeconds: parsePositiveInt(process.env.WHATSAPP_BAILEYS_MAX_MSG_AGE_SEC, 300),
     maxRepliesPerMinute: parsePositiveInt(process.env.WHATSAPP_BAILEYS_MAX_REPLIES_PER_MIN, 10),
+  };
+}
+
+export function createPairingHandler({ sock, state, config, isCurrent, log = console.log, warn = console.warn, renderQr = qrcode.generate }) {
+  let requesting = false;
+  let requested = false;
+  let invalidReported = false;
+  return async ({ qr, connection }) => {
+    if (!qr || connection === "close" || !isCurrent() || state.creds.registered || !config.pairingEnabled) return;
+    if (!config.pairingPhoneValid) {
+      if (!invalidReported) warn("[Baileys] WHATSAPP_PAIRING_PHONE tidak valid. Gunakan 7–15 digit internasional, tanpa +, spasi, atau awalan 0.");
+      invalidReported = true;
+      return;
+    }
+    if (!config.pairingPhone) {
+      log("[Baileys] Scan QR berikut di WhatsApp > Perangkat tertaut:");
+      renderQr(qr, { small: true });
+      return;
+    }
+    if (requesting || requested) return;
+    requesting = true;
+    try {
+      const code = await sock.requestPairingCode(config.pairingPhone);
+      requested = true;
+      if (isCurrent() && !state.creds.registered) log("[Baileys] Kode pairing WhatsApp: " + String(code).replace(/[\r\n]/g, ""));
+    } catch {
+      // Do not log the provider error: it may contain the phone or pairing material.
+      if (isCurrent()) warn("[Baileys] Permintaan kode pairing gagal. Akan dicoba lagi pada event pairing berikutnya.");
+    } finally {
+      requesting = false;
+    }
   };
 }
 
@@ -468,6 +502,10 @@ export async function startBaileysClient() {
     });
 
     runtime.sock = sock;
+    const handlePairing = createPairingHandler({
+      sock, state, config,
+      isCurrent: () => runtime.activeSocketId === socketId && runtime.sock === sock && !runtime.shuttingDown,
+    });
 
     sock.ev.on("creds.update", () => {
       saveCreds().catch((err) => {
@@ -482,10 +520,10 @@ export async function startBaileysClient() {
       if (qr) {
         runtime.qrPending = true;
         runtime.status = "awaiting_qr";
-        if (config.pairingEnabled) {
-          console.log("\n[Baileys] Scan QR Code berikut di WhatsApp > Perangkat Tertaut:");
-          qrcode.generate(qr, { small: true });
-        } else {
+        // Baileys 7.2.3 emits qr after the server's pair-device handshake.
+        // Do not await here: close/open events must remain responsive.
+        void handlePairing(update);
+        if (!config.pairingEnabled) {
           console.warn("[Baileys] QR Code dibutuhkan tetapi WHATSAPP_PAIRING=false; pairing ditunda.");
         }
       }

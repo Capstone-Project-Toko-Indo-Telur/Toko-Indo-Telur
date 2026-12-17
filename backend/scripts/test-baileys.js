@@ -6,6 +6,8 @@ import path from "node:path";
 import { DisconnectReason, useMultiFileAuthState } from "@whiskeysockets/baileys";
 import {
   calculateReconnectDelayMs,
+  createPairingHandler,
+  getBaileysRuntimeConfig,
   extractIncomingBaileysMessage,
   getBaileysConnectionStatus,
   handleBaileysIncomingMessage,
@@ -22,6 +24,57 @@ const origSessionDir = process.env.WHATSAPP_SESSION_DIR;
 const origNodeEnv = process.env.NODE_ENV;
 
 try {
+  const previousPhone = process.env.WHATSAPP_PAIRING_PHONE;
+  try {
+    process.env.WHATSAPP_PAIRING_PHONE = "+6281234567890";
+    assert.equal(getBaileysRuntimeConfig().pairingPhoneValid, false);
+    process.env.WHATSAPP_PAIRING_PHONE = "6281234567890";
+    const config = { ...getBaileysRuntimeConfig(), pairingEnabled: true };
+    const state = { creds: { registered: false } };
+    const logs = [];
+    let calls = 0, resolve, reject, active = true, qrCount = 0;
+    const sock = { requestPairingCode(phone) {
+      assert.equal(phone, config.pairingPhone);
+      calls++;
+      return new Promise((yes, no) => { resolve = yes; reject = no; });
+    } };
+    const options = { sock, state, config, isCurrent: () => active,
+      log: line => logs.push(line), warn: line => logs.push(line), renderQr: () => qrCount++ };
+    const handler = createPairingHandler(options);
+    await handler({ connection: "connecting" });
+    assert.equal(calls, 0);
+    const first = handler({ qr: "private" });
+    await handler({ qr: "private" });
+    assert.equal(calls, 1);
+    reject(new Error(config.pairingPhone));
+    await first;
+    const retry = handler({ qr: "private" });
+    resolve("ABCD1234");
+    await retry;
+    await handler({ qr: "private" });
+    assert.equal(calls, 2);
+    assert.equal(logs.filter(line => line.includes("ABCD1234")).length, 1);
+    assert.ok(logs.every(line => !line.includes(config.pairingPhone) && !line.includes("\n")));
+    assert.equal(qrCount, 0);
+    await createPairingHandler({ ...options, config: { ...config, pairingEnabled: false } })({ qr: "private" });
+    state.creds.registered = true;
+    await createPairingHandler(options)({ qr: "private" });
+    state.creds.registered = false;
+    assert.equal(calls, 2);
+    await createPairingHandler({ ...options, config: { ...config, pairingPhone: "" } })({ qr: "private" });
+    assert.equal(qrCount, 1);
+    await createPairingHandler({ ...options, config: { ...config, pairingPhoneValid: false } })({ qr: "private" });
+    assert.equal(calls, 2);
+    const stale = createPairingHandler(options)({ qr: "private" });
+    active = false;
+    resolve("STALE123");
+    await stale;
+    assert.ok(!logs.some(line => line.includes("STALE123")));
+    console.log("OK: pairing code retry, concurrency, validation, disabled/registered sessions, QR and stale socket.");
+  } finally {
+    if (previousPhone === undefined) delete process.env.WHATSAPP_PAIRING_PHONE;
+    else process.env.WHATSAPP_PAIRING_PHONE = previousPhone;
+  }
   process.env.NODE_ENV = "test";
   process.env.WHATSAPP_PROVIDER = "meta";
   assert.equal(getWhatsappConfig().provider, "meta");

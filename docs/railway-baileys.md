@@ -45,10 +45,29 @@ Dokumen ini adalah rancangan konfigurasi deployment Railway untuk provider `WHAT
 - `401 loggedOut` menghapus folder session agar siap pairing ulang.
 - `SIGINT`/`SIGTERM` memicu graceful shutdown: membersihkan timer reconnect, menutup socket Baileys, menutup HTTP server, lalu menutup pool PostgreSQL.
 
-## 7. Prosedur Pairing yang Aman
+## 7. Pairing code di Railway
+
+Pasang Volume pada service backend dengan mount path /app/.whatsapp-session. WHATSAPP_SESSION_DIR harus menunjuk ke Volume tersebut supaya sesi tetap tersimpan setelah redeploy. Pastikan backend memiliki izin tulis.
+
+Untuk pairing awal, atur Variables berikut.
+
+    WHATSAPP_PROVIDER=baileys
+    WHATSAPP_SESSION_DIR=/app/.whatsapp-session
+    WHATSAPP_PAIRING=true
+    WHATSAPP_PAIRING_PHONE=6281234567890
+    WHATSAPP_RECEIVE_ENABLED=false
+
+Ganti nomor contoh dengan nomor akun yang akan ditautkan. Formatnya 7–15 angka internasional tanpa tanda plus, spasi, atau awalan 0. Terapkan perubahan dan buka Deploy Logs service. Salin kode dari satu baris log yang diawali [Baileys] Kode pairing WhatsApp.
+
+Di WhatsApp HP, buka **Perangkat tertaut > Tautkan perangkat > Tautkan dengan nomor telepon**, lalu masukkan kode. Setelah log menunjukkan koneksi berhasil, ubah WHATSAPP_PAIRING=false, kosongkan WHATSAPP_PAIRING_PHONE, dan aktifkan WHATSAPP_RECEIVE_ENABLED=true. Terapkan perubahan. Sesi terdaftar akan tersambung kembali dari Volume tanpa pairing ulang.
+
+Jika nomor kosong, mode pairing tetap menampilkan QR terminal untuk penggunaan lokal. Jika WHATSAPP_PAIRING=false, QR dan kode tidak dicetak atau diminta. Kode hanya tersedia di log service, tanpa endpoint HTTP. Batasi akses log dan jangan membagikan kode maupun file sesi.
+
+Baileys 7.2.3 dalam lockfile menerbitkan event connection.update dengan qr setelah handshake pair-device dari server. Event tersebut memicu permintaan kode. Permintaan yang gagal bisa dicoba lagi pada event berikutnya tanpa request paralel. Setelah permintaan berhasil, socket yang sama tidak meminta ulang. Jika kode kedaluwarsa, restart service saat pairing masih aktif untuk memperoleh kode baru.
+
+## 8. Alternatif pairing QR lokal
 1. Jangan pernah membuat endpoint HTTP publik untuk QR Code atau file session.
 2. **Opsi A (Direkomendasikan — Pairing Lokal lalu Unggah Session):**
    - Jalankan pairing di mesin lokal terisolasi (`WHATSAPP_PROVIDER=baileys`, `WHATSAPP_PAIRING=true`, `WHATSAPP_RECEIVE_ENABLED=false`) dengan `WHATSAPP_SESSION_DIR` mengarah ke folder terenkripsi/privat, lalu scan QR dari terminal lokal.
    - Setelah muncul `[Baileys] Terhubung ke WhatsApp`, hentikan backend lokal dan salin isi folder session ke Railway Volume `/app/.whatsapp-session` (via Railway CLI / SFTP volume mount), pastikan `WHATSAPP_PAIRING=false`.
-3. **Opsi B (Pairing Sementara di Railway):**
-   - Set sementara `WHATSAPP_PAIRING=true` dan `WHATSAPP_RECEIVE_ENABLED=false`, buka **private service logs** Railway, scan QR langsung dari log, lalu **segera** kembalikan `WHATSAPP_PAIRING=false` dan set `WHATSAPP_RECEIVE_ENABLED=true`.
+3. Untuk Railway, gunakan pairing code pada bagian 7 agar QR multiline tidak terpotong di log.
