@@ -60,16 +60,12 @@ function PasswordInput({ name, autoComplete, minLength }) {
   )
 }
 
-// Light flecks in the iris, pointing out from the pupil; fixed positions, so they never jump between renders.
-const flecks = Array.from({ length: 48 }, (_, i) => {
-  const angle = i * 2.39996 // golden angle: spreads them evenly without a visible pattern
-  const from = 21 + (i * 7) % 15
-  return [Math.cos(angle), Math.sin(angle), from, from + (i * 5) % 6]
-})
+// Recovery shows two friendly cartoon eyes instead of the egg: the yolk is the iris and they follow the mouse; they
+// blink and close while anything is typed (AuthGate.css). name keeps the SVG ids unique per eye.
+// Left eye outline: round outer corner (left), top peak near the outer side, pointed inner corner low on the right.
+const EYE_SHAPE = 'M0 47C15 0 120 -30 199 80C170 120 110 130 70 116C40 106 10 80 0 47Z'
 
-// Recovery shows two eyes instead of the egg: the yolk is the iris and they follow the mouse; they blink and
-// close while the email is typed (AuthGate.css). name keeps the SVG ids unique per eye.
-function RecoveryEye({ name }) {
+function RecoveryEye({ name, flip = false }) {
   const eye = useRef(null)
   const iris = useRef(null)
   useEffect(() => {
@@ -83,7 +79,7 @@ function RecoveryEye({ name }) {
         const dy = clientY - box.top - box.height / 2
         const angle = Math.atan2(dy, dx)
         const reach = Math.min(1, Math.hypot(dx, dy) / 360) // looks fully aside once the mouse is 360px away
-        iris.current.style.transform = `translate(${Math.cos(angle) * 40 * reach}px, ${Math.sin(angle) * 10 * reach}px)`
+        iris.current.style.transform = `translate(${Math.cos(angle) * 20 * reach}px, ${Math.sin(angle) * 8 * reach}px)`
       })
     }
     addEventListener('pointermove', look)
@@ -92,41 +88,62 @@ function RecoveryEye({ name }) {
       cancelAnimationFrame(frame)
     }
   }, [])
+  // Drawn as the left eye (round outer corner with lashes on the left, pointed pink inner corner on the right); the
+  // right eye mirrors everything except the iris, so both shines stay top-left like in the artwork.
+  const mirror = flip ? 'matrix(-1 0 0 1 170 0)' : undefined
+  const irisX = flip ? 66 : 104
   return (
-    <svg ref={eye} className="login-eye" viewBox="0 0 240 100">
+    <svg ref={eye} className="login-eye" viewBox="-45 -32 260 162">
       <defs>
-        <clipPath id={`${name}-shape`}><path d="M6 50C60 -12 180 -12 234 50C180 112 60 112 6 50Z" /></clipPath>
-        <radialGradient id={`${name}-white`} cx="120" cy="50" r="120" gradientUnits="userSpaceOnUse">
-          <stop offset="0" stopColor="#f6f7f5" />
-          <stop offset=".45" stopColor="#dfeae8" />
-          <stop offset="1" stopColor="#8fb0ae" />
-        </radialGradient>
-        <radialGradient id={`${name}-yolk`} cx=".38" cy=".32" r=".75">
-          <stop offset="0" stopColor="#ffd98a" />
-          <stop offset=".5" stopColor="#f2b53a" />
-          <stop offset="1" stopColor="#c98a18" />
-        </radialGradient>
+        <clipPath id={`${name}-shape`}><path d={EYE_SHAPE} transform={mirror} /></clipPath>
+        <clipPath id={`${name}-iris`}><circle cx={irisX} cy="56" r="57" /></clipPath>
         <linearGradient id={`${name}-lid`} x2="0" y2="1">
           <stop offset="0" stopColor="#2f666a" />
           <stop offset="1" stopColor="#245559" />
         </linearGradient>
       </defs>
       <g clipPath={`url(#${name}-shape)`}>
-        <rect width="240" height="100" fill={`url(#${name}-white)`} />
-        <g ref={iris} className="login-eye-iris">
-          <circle cx="117" cy="50" r="52" fill="#fff" opacity=".45" />
-          <circle cx="121.5" cy="54.5" r="41" fill="#d9762a" />
-          <circle cx="120" cy="53" r="41" fill={`url(#${name}-yolk)`} />
-          <g stroke="#fff4d6" strokeLinecap="round" opacity=".85">
-            {flecks.map(([cos, sin, from, to], i) => (
-              <line key={i} x1={120 + cos * from} y1={53 + sin * from} x2={120 + cos * to} y2={53 + sin * to} strokeWidth={[1.1, 1.7, 2.4][i % 3]} />
-            ))}
-          </g>
-          <circle cx="120" cy="52" r="17" fill="#173b3e" />
+        <g transform={mirror}>
+          <path d={EYE_SHAPE} fill="#fffaf0" stroke="#e8dcc6" strokeWidth="18" />
+          <circle cx="193" cy="84" r="11" fill="#f2c8b2" />
         </g>
-        {/* Lids: they wait above and below the eye and, shut, meet on the same curve a little below the middle. */}
-        <path className="login-eyelid login-eyelid-lower" d="M0 50H6C60 87 180 87 234 50H240V130H0Z" fill="#26575b" stroke="#1b4447" />
-        <path className="login-eyelid" d="M0 50H6C60 87 180 87 234 50H240V-30H0Z" fill={`url(#${name}-lid)`} stroke="#163a3d" strokeWidth="1.5" />
+        <g ref={iris} className="login-eye-iris">
+          <circle cx={irisX} cy="56" r="57" fill="#e28c1a" />
+          <g clipPath={`url(#${name}-iris)`}>
+            <ellipse cx={irisX} cy="80" rx="48" ry="30" fill="#f4a222" />
+            {/* Egg-yolk speckles: darker on the left, lighter on the right of the pale half. */}
+            <g fill="#dc8418">
+              <circle cx={irisX - 32} cy="70" r="2.6" /><circle cx={irisX - 26} cy="82" r="2" /><circle cx={irisX - 36} cy="84" r="1.6" /><circle cx={irisX - 18} cy="92" r="1.8" /><circle cx={irisX - 10} cy="86" r="1.3" />
+            </g>
+            <g fill="#ffcf73">
+              <circle cx={irisX + 26} cy="78" r="5.5" /><circle cx={irisX + 18} cy="84" r="3.6" /><circle cx={irisX + 32} cy="68" r="2.2" /><circle cx={irisX + 12} cy="92" r="2" /><circle cx={irisX + 30} cy="88" r="1.6" />
+            </g>
+          </g>
+          <circle cx={irisX} cy="56" r="55" fill="none" stroke="#1b4242" strokeWidth="4.5" />
+          <circle cx={irisX} cy="54" r="28" fill="#1b4242" />
+          {/* Cartoon shine: one big and one small highlight make the eyes look cheerful rather than staring. */}
+          <circle cx={irisX - 22} cy="30" r="14" fill="#fff8ec" />
+          <circle cx={irisX - 8} cy="48" r="5" fill="#fff8ec" />
+        </g>
+        {/* Lids: they wait above and below the eye and, shut, meet on the curve where the lash line lands (AuthGate.css). */}
+        <g transform={mirror}>
+          <path className="login-eyelid login-eyelid-lower" d="M-50 47H0C1.7 80.4 93.9 127.5 199 80H220V170H-50Z" fill="#26575b" />
+          <path className="login-eyelid" d="M-50 47H0C1.7 80.4 93.9 127.5 199 80H220V-70H-50Z" fill={`url(#${name}-lid)`} />
+        </g>
+      </g>
+      <g transform={mirror} strokeLinecap="round" fill="none">
+        {/* Warm amber accents: an arc hugging the lid and one along the outer lower edge. */}
+        <path className="login-brow" d="M-4 20C26 -26 140 -38 192 32" stroke="#e8a22a" strokeWidth="4" />
+        <path d="M-9 54C-6 82 18 106 46 116" stroke="#e8a22a" strokeWidth="4" />
+        {/* Outline: thin all round, plus the thick lid line with its three leaf-shaped lashes, which folds down with the
+            lids to become the shut eye's lash line (one line, never two). */}
+        <path d={EYE_SHAPE} stroke="#0b2222" strokeWidth="4" />
+        <g className="login-lashline">
+          <path d="M-6 50L0 47C15 0 120 -30 199 80" stroke="#0b2222" strokeWidth="9" vectorEffect="non-scaling-stroke" />
+          <g fill="#0b2222">
+            <path d="M28 8Q10 -10 -12 -8Q6 0 18 18Z" /><path d="M14 20Q-6 4 -30 8Q-10 14 6 30Z" /><path d="M5 33Q-16 22 -40 28Q-18 31 -1 44Z" />
+          </g>
+        </g>
       </g>
     </svg>
   )
@@ -226,6 +243,11 @@ function LoginPage({ signIn, notice: initialNotice }) {
 
   function requestCode(event) {
     event?.preventDefault()
+    // The form skips the browser's bubble (noValidate) so the error shows in the page, like the others.
+    if (event && !event.currentTarget.checkValidity()) {
+      setError(email ? 'Format email belum benar. Contoh: nama@email.com' : 'Isi email pemulihan dulu.')
+      return
+    }
     run(async () => {
       const data = await apiRequest('/api/auth/forgot', 'POST', { email })
       setResendAt(Date.now() + data.resendAfterSeconds * 1000)
@@ -250,8 +272,15 @@ function LoginPage({ signIn, notice: initialNotice }) {
     })
   }
 
-  const emailField = <label>Email pemulihan<input type="email" autoComplete="email" maxLength={254} value={email}
-    onChange={event => setEmail(event.target.value)} required readOnly={mode === 'reset'} /></label>
+  const emailField = (
+    <label>Email pemulihan
+      <span className="login-icon-field">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3" /><path d="m4 7 8 6 8-6" /></svg>
+        <input type="email" autoComplete="email" maxLength={254} value={email} placeholder="contoh@email.com"
+          onChange={event => setEmail(event.target.value)} required readOnly={mode === 'reset'} />
+      </span>
+    </label>
+  )
 
   const usernameField = (
     <label>Username
@@ -264,7 +293,7 @@ function LoginPage({ signIn, notice: initialNotice }) {
     <div className="login-page">
       <div ref={card} className="login-card" style={panelShapes} data-side={side} data-sweeping={sweeping || undefined}>
       <section className="login-brand" aria-hidden="true">
-        {side === 'left' ? <div className="login-egg" /> : <div className="login-eyes"><RecoveryEye name="eye-l" /><RecoveryEye name="eye-r" /></div>}
+        {side === 'left' ? <div className="login-egg" /> : <div className="login-eyes"><RecoveryEye name="eye-l" /><RecoveryEye name="eye-r" flip /></div>}
         <p className="login-store">{storeName}</p>
         <p className="login-tagline">{side === 'left'
           ? <>Jatuh pun tetap utuh,<br />begitu juga catatan tokomu.</>
@@ -286,13 +315,13 @@ function LoginPage({ signIn, notice: initialNotice }) {
           </form>
         )}
         {mode === 'forgot' && (
-          <form key="forgot" className="login-form login-recover" onSubmit={requestCode}>
+          <form key="forgot" className="login-form login-recover" onSubmit={requestCode} noValidate>
             <h1>Pulihkan akun</h1>
-            <p className="login-lead">Kode 6 digit dikirim ke email pemulihan yang sudah diverifikasi.</p>
+            <p className="login-lead">Kami akan mengirimkan kode 6 digit ke email pemulihan yang sudah diverifikasi.</p>
             {emailField}
             {error && <p className="login-error" role="alert">{error}</p>}
             <button className="login-submit" type="submit" disabled={busy} aria-busy={busy}>{busy ? 'Mengirim…' : 'Kirim kode OTP'}</button>
-            <button className="login-link" type="button" onClick={() => go('login')}>Kembali ke halaman masuk</button>
+            <button className="login-link" type="button" onClick={() => go('login')}><span aria-hidden="true">←</span> Kembali ke halaman masuk</button>
           </form>
         )}
         {mode === 'reset' && (
