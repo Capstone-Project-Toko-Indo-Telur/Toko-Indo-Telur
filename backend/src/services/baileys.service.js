@@ -1,4 +1,4 @@
-import { rm } from "node:fs/promises";
+import { readdir, unlink } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Boom } from "@hapi/boom";
@@ -48,7 +48,49 @@ const runtime = {
   qrPending: false,
   activeSocketId: 0,
   replyTimestamps: [],
+  credentialWriter: null,
 };
+
+export function createCredentialWriter(saveCreds, onError) {
+  let pending = Promise.resolve();
+  let lastError = null;
+  return {
+    save() {
+      pending = pending.then(() => saveCreds()).then(() => {
+        lastError = null;
+      }).catch(error => {
+        lastError = error;
+        onError(error);
+      });
+      return pending;
+    },
+    async flush() {
+      await pending;
+      if (lastError) throw lastError;
+    },
+  };
+}
+
+// The session directory may be a mounted Railway Volume: retain the mount point.
+export async function clearSessionFiles(sessionDir) {
+  const files = await readdir(sessionDir, { withFileTypes: true }).catch(error => {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  });
+  for (const file of files) {
+    if (file.isFile() && /\.json(?:\.tmp|\.bak)?$/.test(file.name)) {
+      await unlink(path.join(sessionDir, file.name));
+    }
+  }
+}
+
+export function disconnectDiagnostic(error) {
+  // Never serialize error.message/data wholesale: they can contain auth material.
+  const data = error?.data?.attrs ?? error?.data ?? {};
+  const reason = ["conflict", "replaced", "device_removed", "logged_out", "401"].includes(data.reason) ? data.reason : "unknown";
+  const location = ["cco", "cln", "frc", "na"].includes(data.location) ? data.location : "unknown";
+  return { reason, location };
+}
 
 function parsePositiveInt(value, fallback) {
   const parsed = Number(value);
@@ -446,10 +488,6 @@ function scheduleReconnect(statusCode) {
   }, delayMs);
 }
 
-async function clearSessionDirectory(sessionDir) {
-  await rm(sessionDir, { recursive: true, force: true });
-}
-
 function closeActiveSocket() {
   const active = runtime.sock;
   runtime.sock = null;
@@ -484,6 +522,17 @@ export async function startBaileysClient() {
 
   try {
     const { state, saveCreds } = await useMultiFileAuthState(config.sessionDir);
+    const writer = createCredentialWriter(saveCreds, error => {
+      runtime.lastError = "session_write_failed";
+      const code = ["EACCES", "EPERM", "ENOSPC", "EROFS", "EIO"].includes(error?.code) ? error.code : "write_failed";
+      console.error("[Baileys] Gagal menyimpan sesi; code=" + code);
+    });
+    runtime.credentialWriter = writer;
+    // Check real write access before opening a socket or printing a pairing code.
+    await writer.save();
+    await writer.flush();
+    console.log("[Baileys] Sesi dibaca; identity=" + Boolean(state.creds.me) +
+      "; account=" + Boolean(state.creds.account) + "; storage_writable=true");
 
     if (runtime.shuttingDown) {
       return null;
@@ -507,14 +556,10 @@ export async function startBaileysClient() {
       isCurrent: () => runtime.activeSocketId === socketId && runtime.sock === sock && !runtime.shuttingDown,
     });
 
-    sock.ev.on("creds.update", () => {
-      saveCreds().catch((err) => {
-        console.error("[Baileys] Gagal menyimpan creds:", err.message);
-      });
-    });
+    sock.ev.on("creds.update", () => { void writer.save(); });
 
     sock.ev.on("connection.update", async (update) => {
-      if (runtime.activeSocketId !== socketId) return;
+      if (runtime.activeSocketId !== socketId || runtime.sock !== sock) return;
       const { connection, lastDisconnect, qr } = update;
 
       if (qr) {
@@ -529,12 +574,21 @@ export async function startBaileysClient() {
       }
 
       if (connection === "open") {
+        await writer.save();
+        try {
+          await writer.flush();
+        } catch {
+          closeActiveSocket();
+          runtime.status = "stopped";
+          return;
+        }
+        if (runtime.sock !== sock || runtime.shuttingDown) return;
         runtime.qrPending = false;
         runtime.reconnectAttempts = 0;
         runtime.status = "open";
         runtime.connectedAt = new Date().toISOString();
         runtime.lastError = null;
-        console.log("[Baileys] Terhubung ke WhatsApp.");
+        console.log("[Baileys] Terhubung ke WhatsApp. Kredensial tersimpan.");
       }
 
       if (connection === "close") {
@@ -545,6 +599,15 @@ export async function startBaileysClient() {
           : lastDisconnect?.error?.output?.statusCode ?? null;
         runtime.lastDisconnectCode = statusCode;
         runtime.lastDisconnectAt = new Date().toISOString();
+        console.warn("[Baileys] Koneksi ditutup; code=" + statusCode +
+          "; " + JSON.stringify(disconnectDiagnostic(lastDisconnect?.error)));
+        try {
+          await writer.flush();
+        } catch {
+          runtime.status = "stopped";
+          console.error("[Baileys] Reconnect dihentikan karena sesi gagal disimpan. Periksa izin dan kapasitas Volume.");
+          return;
+        }
 
         if (runtime.shuttingDown) {
           runtime.status = "stopped";
@@ -554,8 +617,14 @@ export async function startBaileysClient() {
         if (statusCode === DisconnectReason.loggedOut) {
           runtime.status = "logged_out";
           runtime.lastError = "logged_out";
-          console.warn("[Baileys] Session logout (401). Menghapus session lokal agar bisa pairing ulang.");
-          await clearSessionDirectory(config.sessionDir).catch(() => {});
+          console.warn("[Baileys] Session logout (401). Membersihkan file sesi untuk pairing ulang.");
+          try {
+            await clearSessionFiles(config.sessionDir);
+          } catch {
+            runtime.lastError = "session_cleanup_failed";
+            console.error("[Baileys] Pembersihan sesi gagal. Periksa izin Volume sebelum pairing ulang.");
+            return;
+          }
           if (config.pairingEnabled) {
             scheduleReconnect(statusCode);
           }
@@ -599,6 +668,7 @@ export async function stopBaileysClient() {
   clearReconnectTimer();
   runtime.qrPending = false;
   closeActiveSocket();
+  await runtime.credentialWriter?.flush();
   runtime.status = "stopped";
 }
 
@@ -616,4 +686,5 @@ export function resetBaileysRuntimeForTest() {
   runtime.qrPending = false;
   runtime.activeSocketId = 0;
   runtime.replyTimestamps = [];
+  runtime.credentialWriter = null;
 }

@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile, readdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { DisconnectReason, useMultiFileAuthState } from "@whiskeysockets/baileys";
 import {
   calculateReconnectDelayMs,
+  createCredentialWriter,
+  clearSessionFiles,
+  disconnectDiagnostic,
   createPairingHandler,
   getBaileysRuntimeConfig,
   extractIncomingBaileysMessage,
@@ -24,6 +27,47 @@ const origSessionDir = process.env.WHATSAPP_SESSION_DIR;
 const origNodeEnv = process.env.NODE_ENV;
 
 try {
+  let completeWrite;
+  const order = [];
+  const writer = createCredentialWriter(async () => {
+    order.push("start");
+    await new Promise(resolve => { completeWrite = resolve; });
+    order.push("saved");
+  }, () => assert.fail("unexpected storage error"));
+  void writer.save();
+  await Promise.resolve();
+  let drained = false;
+  const flushing = writer.flush().then(() => { drained = true; });
+  await Promise.resolve();
+  assert.equal(drained, false, "shutdown must wait for pending credential writes");
+  completeWrite();
+  await flushing;
+  assert.deepEqual(order, ["start", "saved"]);
+  let failWrite = true, errors = 0;
+  const failing = createCredentialWriter(async () => {
+    if (failWrite) throw Object.assign(new Error("secret path"), { code: "EACCES" });
+  }, () => errors++);
+  await failing.save();
+  await assert.rejects(failing.flush(), { code: "EACCES" });
+  failWrite = false;
+  await failing.save();
+  await failing.flush();
+  assert.equal(errors, 1);
+  assert.deepEqual(disconnectDiagnostic({ data: { location: "cco", reason: "401", phone: "private", code: "private" } }),
+    { location: "cco", reason: "401" });
+  assert.deepEqual(disconnectDiagnostic({ data: { location: "secret", reason: "secret" } }),
+    { location: "unknown", reason: "unknown" });
+  const volume = await mkdtemp(path.join(os.tmpdir(), "baileys-volume-test-"));
+  try {
+    for (const name of ["creds.json", "creds.json.bak", "creds.json.tmp", "session-key.json", "keep.txt"]) {
+      await writeFile(path.join(volume, name), "fixture");
+    }
+    await clearSessionFiles(volume);
+    assert.deepEqual(await readdir(volume), ["keep.txt"], "preserve volume root and unrelated files");
+  } finally {
+    await rm(volume, { recursive: true, force: true });
+  }
+  console.log("OK: credential flush, write failure recovery, safe diagnostics and Volume cleanup.");
   const previousPhone = process.env.WHATSAPP_PAIRING_PHONE;
   try {
     process.env.WHATSAPP_PAIRING_PHONE = "+6281234567890";
