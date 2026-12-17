@@ -11,6 +11,12 @@ import chatbotRoutes from "./routes/chatbot.routes.js";
 import authRoutes from "./routes/auth.routes.js";
 import { requireAuth } from "./auth.js";
 import { createRateLimiter } from "./middleware/rate-limit.middleware.js";
+import {
+  getBaileysConnectionStatus,
+  startBaileysClient,
+  stopBaileysClient,
+} from "./services/baileys.service.js";
+import { getWhatsappConfig } from "./services/chatbot.service.js";
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -101,9 +107,17 @@ app.use("/api/chatbot", chatbotRoutes);
 
 // Cek backend
 app.get("/api/health", (req, res) => {
+  const waConfig = getWhatsappConfig();
+  const baileys = getBaileysConnectionStatus();
   res.json({
     success: true,
     message: "Toko Indo Telur API berjalan",
+    data: {
+      whatsapp_provider: waConfig.provider,
+      whatsapp_connected: waConfig.provider === "baileys"
+        ? baileys.connected
+        : waConfig.outboundConfigured,
+    },
   });
 });
 
@@ -176,7 +190,26 @@ app.use((error, req, res, next) => {
 export { app };
 
 if (/[\\/]src[\\/]server\.js$/.test(process.argv[1] ?? "")) {
-  app.listen(PORT, process.env.BIND_HOST || undefined, () => {
+  const httpServer = app.listen(PORT, process.env.BIND_HOST || undefined, () => {
     console.log(`Server berjalan di port ${PORT}`);
+    if (getWhatsappConfig().provider === "baileys") {
+      startBaileysClient().catch((err) => {
+        console.error("[Baileys] Gagal memulai client:", err.message);
+      });
+    }
   });
+
+  let shutdownStarted = false;
+  const shutdown = async (signal) => {
+    if (shutdownStarted) return;
+    shutdownStarted = true;
+    console.log(`Menerima ${signal}, menutup server dan koneksi WhatsApp...`);
+    await stopBaileysClient().catch(() => {});
+    await new Promise((resolve) => httpServer.close(resolve));
+    await pool.end().catch(() => {});
+    process.exit(0);
+  };
+
+  process.on("SIGINT", () => shutdown("SIGINT"));
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
 }

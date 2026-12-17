@@ -24,6 +24,7 @@ import {
   timingSafeStringEqual,
   verifyMetaWebhookSignature,
 } from "../services/chatbot.service.js";
+import { getBaileysConnectionStatus } from "../services/baileys.service.js";
 
 const VALID_DELIVERY_STATUSES = new Set([
   "pending",
@@ -54,6 +55,7 @@ function validateNonEmptyMessage(rawMessage) {
 export async function getChatbotHealth(req, res) {
   const aiConfig = getAiServiceConfig();
   const waConfig = getWhatsappConfig();
+  const baileysStatus = getBaileysConnectionStatus();
   let settings;
 
   try {
@@ -76,9 +78,13 @@ export async function getChatbotHealth(req, res) {
         ai_service_reachable: aiHealth.ok,
         ai_service_http_status: aiHealth.status,
         ai_service_api_key_configured: aiConfig.apiKeyConfigured,
+        whatsapp_provider: waConfig.provider,
         whatsapp_verify_token_configured: waConfig.verifyTokenConfigured,
         whatsapp_app_secret_configured: waConfig.appSecretConfigured,
-        whatsapp_outbound_configured: waConfig.outboundConfigured,
+        whatsapp_outbound_configured: waConfig.provider === "baileys"
+          ? baileysStatus.connected
+          : waConfig.outboundConfigured,
+        whatsapp_baileys: baileysStatus,
         auto_reply_stock_enabled: settings.auto_reply_stock_enabled,
         ai_health: aiHealth.ok ? aiHealth.body?.data ?? null : null,
       },
@@ -92,9 +98,13 @@ export async function getChatbotHealth(req, res) {
         ai_service_reachable: false,
         ai_service_error: error.code || "AI_UNREACHABLE",
         ai_service_api_key_configured: aiConfig.apiKeyConfigured,
+        whatsapp_provider: waConfig.provider,
         whatsapp_verify_token_configured: waConfig.verifyTokenConfigured,
         whatsapp_app_secret_configured: waConfig.appSecretConfigured,
-        whatsapp_outbound_configured: waConfig.outboundConfigured,
+        whatsapp_outbound_configured: waConfig.provider === "baileys"
+          ? baileysStatus.connected
+          : waConfig.outboundConfigured,
+        whatsapp_baileys: baileysStatus,
         auto_reply_stock_enabled: settings.auto_reply_stock_enabled,
         ai_health: null,
       },
@@ -343,6 +353,17 @@ export async function receiveWhatsappWebhook(req, res) {
       return res.status(sigCheck.status).json({
         success: false,
         message: sigCheck.message,
+      });
+    }
+    if (waConfig.provider !== "meta") {
+      return res.status(200).json({
+        success: true,
+        message: "Webhook Meta diabaikan karena provider aktif bukan meta",
+        data: {
+          ignored: true,
+          reason: "inactive_provider",
+          active_provider: waConfig.provider,
+        },
       });
     }
   }
