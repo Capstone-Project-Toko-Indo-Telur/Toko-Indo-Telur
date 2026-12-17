@@ -3,7 +3,7 @@ import { pool } from "../config/database.js";
 
 const router = Router();
 const statuses = ["draft", "ready", "delivered"];
-const paymentMethods = ["cash", "transfer"];
+const paymentMethods = ["cash", "transfer", "qris"];
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const dateFormat = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Makassar" });
 const timeFormat = new Intl.DateTimeFormat("id-ID", { timeZone: "Asia/Makassar", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
