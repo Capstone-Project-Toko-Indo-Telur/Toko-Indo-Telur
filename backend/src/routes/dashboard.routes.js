@@ -107,9 +107,55 @@ async function atomic(work) {
 }
 
 async function snapshot(client) {
-  const { rows: products } = await client.query("SELECT * FROM products ORDER BY id");
+  const { rows: products } = await client.query(`
+    SELECT
+      p.*,
+      COALESCE(s.frekuensi_nota, 0) AS frekuensi_nota,
+      s.terakhir_terjual
+    FROM products p
+    LEFT JOIN (
+      SELECT
+        ti.product_id,
+        COUNT(DISTINCT ti.transaction_id) AS frekuensi_nota,
+        MAX(t.transaction_date) AS terakhir_terjual
+      FROM transaction_items ti
+      JOIN transactions t ON t.id = ti.transaction_id
+      WHERE t.fulfillment_status IN ('ready', 'delivered')
+        AND t.transaction_date >= CURRENT_TIMESTAMP - INTERVAL '90 days'
+        AND t.transaction_date <= CURRENT_TIMESTAMP
+      GROUP BY ti.product_id
+    ) s ON s.product_id = p.id
+    ORDER BY
+      frekuensi_nota DESC,
+      s.terakhir_terjual DESC NULLS LAST,
+      p.name ASC,
+      p.id ASC
+  `);
   const { rows: productUnits } = await client.query("SELECT name FROM product_units ORDER BY LOWER(name)");
-  const { rows: customers } = await client.query("SELECT * FROM customers ORDER BY id");
+  const { rows: customers } = await client.query(`
+    SELECT
+      c.*,
+      COALESCE(s.jumlah_nota, 0) AS jumlah_nota,
+      s.terakhir_beli
+    FROM customers c
+    LEFT JOIN (
+      SELECT
+        t.customer_id,
+        COUNT(*) AS jumlah_nota,
+        MAX(t.transaction_date) AS terakhir_beli
+      FROM transactions t
+      WHERE t.customer_id IS NOT NULL
+        AND t.fulfillment_status IN ('ready', 'delivered')
+        AND t.transaction_date >= CURRENT_TIMESTAMP - INTERVAL '90 days'
+        AND t.transaction_date <= CURRENT_TIMESTAMP
+      GROUP BY t.customer_id
+    ) s ON s.customer_id = c.id
+    ORDER BY
+      jumlah_nota DESC,
+      s.terakhir_beli DESC NULLS LAST,
+      c.name ASC,
+      c.id ASC
+  `);
   const { rows: sales } = await client.query(`
     SELECT t.*, COALESCE(s.status, 'processed') AS sync_status,
       COALESCE((SELECT jsonb_agg(jsonb_build_object(
