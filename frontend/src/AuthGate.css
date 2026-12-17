@@ -88,35 +88,35 @@
   100% { rotate: 0deg; translate: 0; }
 }
 
-/* Recovery shows two eyes in place of the egg (RecoveryEye); the glow is their light bleeding into the dark panel. */
+/* Recovery shows two cartoon eyes in place of the egg (RecoveryEye): crisp outlines, no glow, so they read friendly. */
 .login-eyes { display: flex; gap: clamp(8px, 1.2vw, 16px); }
-.login-eye {
-  display: block; width: clamp(124px, 13vw, 190px); height: auto;
-  filter: blur(.6px) drop-shadow(0 0 6px #e6f0ef66) drop-shadow(0 0 30px #e6f0ef47); transition: filter .3s;
-}
+.login-eye { display: block; width: clamp(150px, 16.5vw, 240px); height: auto; }
 .login-eye-iris { transition: transform .3s cubic-bezier(.2, .7, .2, 1); }
-/* The lids wait outside the eye (--lid-open: the upper one travels about 3.5 times as far as the lower, like a real
-   eye) and meet, fully shut, while anything is typed in recovery (email, OTP, new password), as the tagline says.
-   The keyframes below move each lid by its own --lid-open. */
-.login-eyelid { --lid-open: -78px; transform: translateY(var(--lid-open)); transition: transform .25s cubic-bezier(.4, 0, .2, 1); }
-.login-eyelid-lower { --lid-open: 22px; }
-.login-card:has(.login-recover input:not([readonly]):focus) .login-eyelid { transform: none; }
-.login-card:has(.login-recover input:not([readonly]):focus) .login-eye { filter: blur(.6px) drop-shadow(0 0 6px #e6f0ef00) drop-shadow(0 0 30px #e6f0ef00); }
+/* --shut (0 open, 1 shut) drives both lids and the lash line, so they always move together. The lids slide in from
+   outside the eye (--lid-open: the upper one travels about 3 times as far as the lower, like a real eye); the thick lid
+   line with its lashes folds over the line between the corners (9.4deg tilt) and lands where the lids meet. */
+@property --shut { syntax: '<number>'; inherits: true; initial-value: 0; }
+.login-eye { --shut: 0; transition: --shut .25s cubic-bezier(.4, 0, .2, 1); }
+.login-eyelid { --lid-open: -110px; transform: translateY(calc(var(--lid-open) * (1 - var(--shut)))); }
+.login-eyelid-lower { --lid-open: 34px; }
+/* The fold is matched to the upper lid: the line's middle sits on the lid's edge all the way down (the lid edge only
+   enters the eye after --shut .145, hence the min). The brow dips a little with every blink. */
+.login-lashline { transform: translate(0px, 47px) rotate(9.4deg) scale(1, min(1, 1.286 - 1.964 * var(--shut))) rotate(-9.4deg) translate(0px, -47px); }
+.login-brow { transform: translateY(calc(var(--shut) * 9px)); }
+/* Shut while anything is typed in recovery (email, OTP, new password), as the tagline says. */
+.login-card:has(.login-recover input:not([readonly]):focus) .login-eye { --shut: 1; }
 @media (prefers-reduced-motion: no-preference) {
   /* Open: the lids lift and the eyes pop (when they appear and after typing), then blink once and twice per loop,
-     both eyes together, squashing a little each time. The opening runs as an animation because a transition does not
-     start when the closed-eye animations end; it comes last in each list, as later animations win. */
-  .login-eye { animation: login-eye-blink 7s .25s infinite, login-eye-wake .45s ease-out; }
-  .login-eyelid { animation: login-blink 7s .25s infinite, login-eye-open .25s cubic-bezier(0, .55, .45, 1); }
-  /* Typing: the lids squeeze shut past each other (no gap ever opens), then keep pressing gently while closed. */
-  .login-card:has(.login-recover input:not([readonly]):focus) .login-eye { animation: login-eye-squeeze .45s; }
-  .login-card:has(.login-recover input:not([readonly]):focus) .login-eyelid { animation: login-eye-shut .45s both, login-eye-press 2.6s .45s ease-in-out infinite; }
+     both eyes together, squashing a little each time. The opening comes last in the list, as later animations win. */
+  .login-eye { animation: login-eye-blink 7s .25s infinite, login-eye-wake .45s ease-out, login-blink 7s .25s infinite, login-eye-open .25s cubic-bezier(0, .55, .45, 1); }
+  /* Typing: the lids squeeze shut a little past each other (no gap ever opens), then keep pressing gently. */
+  .login-card:has(.login-recover input:not([readonly]):focus) .login-eye { animation: login-eye-squeeze .45s, login-eye-shut .45s both, login-eye-press 2.6s .45s ease-in-out infinite; }
 }
 /* Like a real blink: the lids close fast (ease-in), hold a moment, and open slower (ease-out). */
 @keyframes login-blink {
-  0%, 44%, 48%, 90%, 96.5%, 100% { transform: translateY(var(--lid-open)); animation-timing-function: cubic-bezier(.55, 0, 1, .45); }
-  45.2%, 45.8%, 91.2%, 93.6% { transform: none; animation-timing-function: cubic-bezier(0, .55, .45, 1); }
-  92.4% { transform: translateY(calc(var(--lid-open) * .55)); animation-timing-function: cubic-bezier(.55, 0, 1, .45); }
+  0%, 44%, 48%, 90%, 96.5%, 100% { --shut: 0; animation-timing-function: cubic-bezier(.55, 0, 1, .45); }
+  45.2%, 45.8%, 91.2%, 93.6% { --shut: 1; animation-timing-function: cubic-bezier(0, .55, .45, 1); }
+  92.4% { --shut: .45; animation-timing-function: cubic-bezier(.55, 0, 1, .45); }
 }
 @keyframes login-eye-blink {
   0%, 44%, 49%, 90%, 97.5%, 100% { transform: none; }
@@ -125,14 +125,14 @@
   47%, 95.5% { transform: scale(.995, 1.03); }
 }
 @keyframes login-eye-wake { 0% { transform: scale(1, .9); } 60% { transform: scale(.99, 1.05); } }
-@keyframes login-eye-open { from { transform: none; } }
+@keyframes login-eye-open { from { --shut: 1; } }
 @keyframes login-eye-shut {
-  0% { transform: translateY(var(--lid-open)); animation-timing-function: cubic-bezier(.55, 0, 1, .45); }
-  50% { transform: translateY(calc(var(--lid-open) * -.08)); animation-timing-function: cubic-bezier(.3, 0, .3, 1); }
-  100% { transform: none; }
+  0% { --shut: 0; animation-timing-function: cubic-bezier(.55, 0, 1, .45); }
+  50% { --shut: 1.08; animation-timing-function: cubic-bezier(.3, 0, .3, 1); }
+  100% { --shut: 1; }
 }
 @keyframes login-eye-squeeze { 50% { transform: scale(1.05, .84); } 75% { transform: scale(.99, 1.03); } }
-@keyframes login-eye-press { 0%, 100% { transform: none; } 50% { transform: translateY(calc(var(--lid-open) * -.04)); } }
+@keyframes login-eye-press { 0%, 100% { --shut: 1; } 50% { --shut: 1.04; } }
 
 /* Brand and form paint above the teal layer, also while it sweeps across. */
 .login-brand, .login-main { position: relative; z-index: 1; }
@@ -160,6 +160,18 @@
 /* The yolk ring above is the focus indicator for fields; no second outline around it. */
 .login-form input:focus-visible { outline: none; }
 @keyframes login-wave-x-40 { to { background-position: 40px 100%; } }
+/* Wrong format (after a submit or once the field is left): red border instead of the yolk one. */
+.login-form input:user-invalid { border-color: #c2452f; }
+.login-form input:user-invalid:focus { box-shadow: 0 0 0 4px #c2452f33; }
+/* Small envelope inside the email field, on the left; it turns yolk-brown while the field has focus. */
+.login-icon-field { position: relative; display: block; }
+.login-icon-field svg {
+  position: absolute; left: 20px; top: 50%; width: 20px; height: 20px; translate: 0 -50%; pointer-events: none;
+  fill: none; stroke: #7b8b88; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; transition: stroke .25s;
+}
+.login-icon-field:focus-within svg { stroke: #b47a1c; }
+.login-icon-field input { padding-left: 52px; }
+.login-form input::placeholder { color: #9aa9a6; }
 .login-password { position: relative; display: block; }
 .login-password input { padding-right: 117px; }
 .login-password button {
@@ -168,6 +180,7 @@
 }
 .login-submit {
   position: relative; overflow: hidden; isolation: isolate;
+  display: flex; align-items: center; justify-content: center; gap: 10px;
   min-height: 54px; margin-top: 6px; border: 1px solid #d99c1c; border-radius: 9999px;
   background: var(--login-yolk); color: #2b2005; font: inherit; font-weight: 700; cursor: pointer;
   transition: transform .2s;
@@ -185,6 +198,12 @@
 .login-submit:hover::before, .login-submit:focus-visible::before { transform: translateY(0); }
 .login-submit:active:not(:disabled) { transform: scale(.98); }
 .login-submit[aria-busy="true"]::before { animation: login-slosh .8s linear infinite, login-fill 1.6s ease-in-out infinite alternate; }
+/* Spinner before the label while the request runs (it keeps turning under reduced motion: it says "busy"). */
+.login-submit[aria-busy="true"]::after {
+  content: ''; order: -1; width: 18px; height: 18px; border: 2.5px solid #2b200533; border-top-color: #2b2005; border-radius: 50%;
+  animation: login-spin .7s linear infinite;
+}
+@keyframes login-spin { to { rotate: 1turn; } }
 .login-submit:disabled { cursor: progress; opacity: 1; }
 /* App.css paints every hovered button dark green; keep the login buttons in their own colours. */
 .login-submit:hover:not(:disabled) { background: var(--login-yolk); }
@@ -222,7 +241,7 @@
   .login-card .login-main { grid-column: 1; grid-row: 2; }
   .login-brand { grid-auto-flow: column; justify-content: start; align-items: center; gap: 16px; }
   .login-egg { --drop: -180%; width: 44px; box-shadow: none; }
-  .login-eye { width: 60px; }
+  .login-eye { width: 72px; }
   .login-store { text-align: left; font-size: 20px; max-width: none; }
   .login-tagline { display: none; }
   .login-card .login-main { place-items: start center; padding: 32px 20px; }
@@ -244,7 +263,8 @@
 .login-link {
   justify-self: center; display: inline-flex; align-items: center; min-height: 44px; padding: 0 6px;
   border: 0; border-radius: 8px; background: none; color: var(--login-side);
-  font: inherit; font-size: 15px; font-weight: 600; text-decoration: underline; text-decoration-color: #1f4b4f59; text-underline-offset: 5px;
+  font: inherit; font-size: 15px; font-weight: 600; text-decoration: underline; text-decoration-color: transparent; text-underline-offset: 5px;
+  gap: 6px;
   cursor: pointer; transition: color .2s, text-decoration-color .2s;
 }
 .login-form > .login-link { margin-top: -6px; }

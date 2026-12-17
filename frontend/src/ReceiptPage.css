@@ -576,6 +576,14 @@
 .nota-detail-status > p { color: var(--nota-muted); }
 .nota-detail-status > div { display: flex; flex-wrap: wrap; gap: 10px; }
 .nota-page .nota-detail-status .nota-primary { min-height: 48px; padding-inline: 20px; font-weight: 700; }
+/* Status left, payment right; container query because the detail column width varies, not the viewport. */
+.nota-detail-bar { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; container-type: inline-size; }
+.nota-detail-bar > .nota-detail-status { position: relative; align-content: start; }
+.nota-detail-bar > .nota-detail-status + .nota-detail-status::before { content: ""; position: absolute; left: 0; top: 25%; height: 50%; border-left: 1px solid var(--nota-line); }
+@container (max-width: 520px) {
+  .nota-detail-bar > .nota-detail-status { grid-column: 1; }
+  .nota-detail-bar > .nota-detail-status + .nota-detail-status::before { top: 0; left: 25%; width: 50%; height: 0; border-left: 0; border-top: 1px solid var(--nota-line); }
+}
 .nota-slip { margin: 7px 0 0; text-align: center; }
 .nota-slip-paper {
   position: relative; width: min(100%, 274px); margin: 0 auto; padding: 16px 11px 22px;
@@ -719,6 +727,8 @@
 .nota-account-summary p { margin-top: -10px; color: var(--nota-muted); }
 .nota-account-summary > button:not(.nota-text-button) { min-height: 48px; display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; font-weight: 600; }
 .nota-account-hint { margin-top: -4px; color: var(--nota-muted); font-size: 15px; }
+/* Email pemulihan (last card) sits under Data login in the 3-column layout. */
+@media (min-width: 1251px) { .nota-account-grid > form:last-child { grid-column: 2; } }
 @media (max-width: 1250px) { .nota-account-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .nota-account-summary { grid-column: 1 / -1; } }
 @media (max-width: 760px) { .nota-account-grid { grid-template-columns: 1fr; gap: 16px; } .nota-account-card { padding: 20px; } }
 
