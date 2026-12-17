@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { pool } from "../config/database.js";
+import { isBaileysReady, sendBaileysTextReply } from "./baileys.service.js";
 
 const DEFAULT_AI_SERVICE_URL = "https://winsencoded-toko-indo-telur-ai.hf.space";
 const DEFAULT_AI_TIMEOUT_MS = 20000;
@@ -75,6 +76,8 @@ export function getAiServiceConfig() {
 }
 
 export function getWhatsappConfig() {
+  const rawProvider = (process.env.WHATSAPP_PROVIDER || "meta").trim().toLowerCase();
+  const provider = rawProvider === "baileys" ? "baileys" : "meta";
   const verifyToken = (process.env.WHATSAPP_VERIFY_TOKEN || "").trim();
   const appSecret = (process.env.WHATSAPP_APP_SECRET || "").trim();
   const accessToken = (process.env.WHATSAPP_ACCESS_TOKEN || "").trim();
@@ -92,6 +95,7 @@ export function getWhatsappConfig() {
       : DEFAULT_OUTBOUND_TIMEOUT_MS;
 
   return {
+    provider,
     verifyToken,
     verifyTokenConfigured: Boolean(verifyToken),
     appSecret,
@@ -678,8 +682,22 @@ export async function sendMetaWhatsappTextReply({
 }
 
 export async function dispatchWhatsappReply({ provider, to, text }) {
+  const activeProvider = getWhatsappConfig().provider;
   if (provider === "meta_whatsapp") {
+    if (activeProvider !== "meta") {
+      return {
+        sent: false,
+        status: "failed",
+        failure_kind: "definitive",
+        delivery_mode: "whatsapp_cloud_api",
+        reason: "meta_provider_inactive",
+        error_message: "WHATSAPP_PROVIDER aktif bukan meta; balasan Meta dilewati.",
+      };
+    }
     return sendMetaWhatsappTextReply({ to, text });
+  }
+  if (provider === "baileys_whatsapp") {
+    return sendBaileysTextReply({ to, text });
   }
   return {
     sent: false,
@@ -691,7 +709,13 @@ export async function dispatchWhatsappReply({ provider, to, text }) {
 
 export function isProviderOutboundConfigured(provider) {
   const wa = getWhatsappConfig();
-  return provider === "meta_whatsapp" ? wa.outboundConfigured : false;
+  if (provider === "meta_whatsapp") {
+    return wa.provider === "meta" && wa.outboundConfigured;
+  }
+  if (provider === "baileys_whatsapp") {
+    return isBaileysReady();
+  }
+  return false;
 }
 
 function hashRecipient(provider, senderId) {

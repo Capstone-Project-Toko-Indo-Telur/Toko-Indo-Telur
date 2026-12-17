@@ -81,4 +81,6 @@ skills-lock.json
 
 
 .whatsapp-session/
+backend/.whatsapp-session/
+baileys_auth_info*/
 user-manual/

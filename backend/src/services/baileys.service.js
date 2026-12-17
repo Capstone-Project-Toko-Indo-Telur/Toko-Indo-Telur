@@ -1,0 +1,581 @@
+import { rm } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { Boom } from "@hapi/boom";
+import makeWASocket, {
+  DisconnectReason,
+  isJidBroadcast,
+  isJidGroup,
+  isJidNewsletter,
+  isJidStatusBroadcast,
+  makeCacheableSignalKeyStore,
+  normalizeMessageContent,
+  useMultiFileAuthState,
+} from "@whiskeysockets/baileys";
+import pino from "pino";
+import qrcode from "qrcode-terminal";
+import {
+  beginOrInspectWebhookDelivery,
+  claimWebhookMessage,
+  completeWebhookMessage,
+  getWhatsappConfig,
+  markWebhookProcessingFailed,
+  recordWebhookDeliveryAttempt,
+  releaseWebhookMessage,
+  requestChatbotRespond,
+  saveWebhookAiResult,
+} from "./chatbot.service.js";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
+const DEFAULT_SESSION_DIR = path.resolve(REPO_ROOT, ".whatsapp-session");
+const BACKOFF_INITIAL_MS = 3_000;
+const BACKOFF_MAX_MS = 60_000;
+const MAX_REPLY_LENGTH = 2000;
+
+const silentLogger = pino({ level: "silent" });
+
+const runtime = {
+  sock: null,
+  starting: false,
+  shuttingDown: false,
+  reconnectTimer: null,
+  reconnectAttempts: 0,
+  status: "idle", // idle | connecting | awaiting_qr | open | reconnecting | logged_out | conflict | stopped
+  connectedAt: null,
+  lastDisconnectCode: null,
+  lastDisconnectAt: null,
+  lastError: null,
+  qrPending: false,
+  activeSocketId: 0,
+  replyTimestamps: [],
+};
+
+function parsePositiveInt(value, fallback) {
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+export function getBaileysRuntimeConfig() {
+  const wa = getWhatsappConfig();
+  const rawDir = (process.env.WHATSAPP_SESSION_DIR || "").trim();
+  const sessionDir = rawDir
+    ? path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..", rawDir)
+    : DEFAULT_SESSION_DIR;
+
+  const isProd = process.env.NODE_ENV === "production";
+  const pairingRaw = (process.env.WHATSAPP_PAIRING || "").trim().toLowerCase();
+  const pairingEnabled = pairingRaw
+    ? ["true", "1", "yes", "on"].includes(pairingRaw)
+    : !isProd;
+
+  const receiveRaw = (process.env.WHATSAPP_RECEIVE_ENABLED || "").trim().toLowerCase();
+  const receiveEnabled = receiveRaw
+    ? ["true", "1", "yes", "on"].includes(receiveRaw)
+    : true;
+
+  return {
+    enabled: wa.provider === "baileys",
+    provider: wa.provider,
+    sessionDir,
+    pairingEnabled,
+    receiveEnabled,
+    maxMessageAgeSeconds: parsePositiveInt(process.env.WHATSAPP_BAILEYS_MAX_MSG_AGE_SEC, 300),
+    maxRepliesPerMinute: parsePositiveInt(process.env.WHATSAPP_BAILEYS_MAX_REPLIES_PER_MIN, 10),
+  };
+}
+
+export function getBaileysConnectionStatus() {
+  const config = getBaileysRuntimeConfig();
+  return {
+    provider: config.provider,
+    enabled: config.enabled,
+    status: config.enabled ? runtime.status : "disabled",
+    connected: runtime.status === "open",
+    qr_pending: runtime.qrPending,
+    pairing_enabled: config.pairingEnabled,
+    receive_enabled: config.receiveEnabled,
+    reconnect_attempts: runtime.reconnectAttempts,
+    connected_at: runtime.connectedAt,
+    last_disconnect_code: runtime.lastDisconnectCode,
+    last_disconnect_at: runtime.lastDisconnectAt,
+    last_error: runtime.lastError,
+  };
+}
+
+export function isBaileysReady() {
+  return getBaileysRuntimeConfig().enabled && runtime.status === "open" && Boolean(runtime.sock);
+}
+
+export function extractIncomingBaileysMessage(msg, { nowSeconds = Math.floor(Date.now() / 1000), maxAgeSeconds = 300 } = {}) {
+  if (!msg || typeof msg !== "object" || !msg.key) {
+    return { accept: false, reason: "invalid_message" };
+  }
+
+  const remoteJid = msg.key.remoteJid;
+  if (typeof remoteJid !== "string" || !remoteJid.trim()) {
+    return { accept: false, reason: "missing_remote_jid" };
+  }
+
+  if (msg.key.fromMe) {
+    return { accept: false, reason: "from_me" };
+  }
+
+  if (isJidStatusBroadcast(remoteJid) || remoteJid === "status@broadcast") {
+    return { accept: false, reason: "status_broadcast" };
+  }
+
+  if (isJidBroadcast(remoteJid)) {
+    return { accept: false, reason: "broadcast" };
+  }
+
+  if (isJidGroup(remoteJid)) {
+    return { accept: false, reason: "group" };
+  }
+
+  if (isJidNewsletter(remoteJid)) {
+    return { accept: false, reason: "newsletter" };
+  }
+
+  if (msg.broadcast || msg.isGroupStatus) {
+    return { accept: false, reason: "broadcast_or_group_status" };
+  }
+
+  if (msg.messageStubType) {
+    return { accept: false, reason: "protocol_stub" };
+  }
+
+  const messageId = typeof msg.key.id === "string" ? msg.key.id.trim() : "";
+  if (!messageId) {
+    return { accept: false, reason: "missing_message_id" };
+  }
+
+  const rawTs = msg.messageTimestamp;
+  const ts = typeof rawTs === "number"
+    ? rawTs
+    : typeof rawTs === "object" && rawTs !== null && typeof rawTs.toNumber === "function"
+      ? rawTs.toNumber()
+      : Number(rawTs);
+  if (!Number.isFinite(ts) || ts <= 0 || (nowSeconds - ts) > maxAgeSeconds) {
+    return { accept: false, reason: "stale_or_missing_timestamp" };
+  }
+
+  const content = normalizeMessageContent(msg.message);
+  if (!content) {
+    return { accept: false, reason: "empty_content" };
+  }
+
+  const text = (
+    content.conversation
+    ?? content.extendedTextMessage?.text
+    ?? ""
+  ).trim();
+
+  if (!text) {
+    return { accept: false, reason: "non_text_or_empty" };
+  }
+
+  if (text.length > MAX_REPLY_LENGTH) {
+    return { accept: false, reason: "message_too_long" };
+  }
+
+  return {
+    accept: true,
+    provider: "baileys_whatsapp",
+    channel: "whatsapp_baileys",
+    senderId: remoteJid,
+    messageId,
+    text,
+  };
+}
+
+function consumeOutboundRateLimit(maxPerMinute) {
+  const now = Date.now();
+  const cutoff = now - 60_000;
+  runtime.replyTimestamps = runtime.replyTimestamps.filter((ts) => ts > cutoff);
+  if (runtime.replyTimestamps.length >= maxPerMinute) {
+    return false;
+  }
+  runtime.replyTimestamps.push(now);
+  return true;
+}
+
+export async function sendBaileysTextReply({ to, text, sock = runtime.sock } = {}) {
+  const config = getBaileysRuntimeConfig();
+  if (!config.enabled) {
+    return {
+      sent: false,
+      status: "failed",
+      failure_kind: "definitive",
+      delivery_mode: "baileys",
+      reason: "baileys_provider_disabled",
+      error_message: "Provider aktif bukan Baileys.",
+    };
+  }
+
+  if (!sock || runtime.status !== "open") {
+    return {
+      sent: false,
+      status: "pending",
+      failure_kind: "temporary",
+      delivery_mode: "baileys",
+      reason: "baileys_not_connected",
+      error_message: "Koneksi WhatsApp Baileys belum terhubung.",
+    };
+  }
+
+  if (!consumeOutboundRateLimit(config.maxRepliesPerMinute)) {
+    return {
+      sent: false,
+      status: "pending",
+      failure_kind: "temporary",
+      delivery_mode: "baileys",
+      reason: "baileys_rate_limited",
+      error_message: "Batas pengiriman balasan Baileys per menit tercapai.",
+    };
+  }
+
+  try {
+    const sentMsg = await sock.sendMessage(to, { text });
+    return {
+      sent: true,
+      status: "sent",
+      delivery_mode: "baileys",
+      outbound_message_id: sentMsg?.key?.id || null,
+    };
+  } catch (error) {
+    console.error("Baileys sendMessage failed:", error?.message || "send_error");
+    return {
+      sent: false,
+      status: "pending",
+      failure_kind: "temporary",
+      delivery_mode: "baileys",
+      reason: "baileys_send_failed",
+      error_message: "Gagal mengirim balasan lewat Baileys.",
+    };
+  }
+}
+
+export async function handleBaileysIncomingMessage(rawMsg, deps = {}) {
+  const config = getBaileysRuntimeConfig();
+  if (!config.enabled || !config.receiveEnabled) {
+    return { handled: false, reason: "receive_disabled" };
+  }
+
+  const extracted = extractIncomingBaileysMessage(rawMsg, {
+    nowSeconds: deps.nowSeconds,
+    maxAgeSeconds: config.maxMessageAgeSeconds,
+  });
+  if (!extracted.accept) {
+    return { handled: false, reason: extracted.reason };
+  }
+
+  const beginDelivery = deps.beginOrInspectWebhookDelivery ?? beginOrInspectWebhookDelivery;
+  const respondFn = deps.requestChatbotRespond ?? requestChatbotRespond;
+  const saveAiFn = deps.saveWebhookAiResult ?? saveWebhookAiResult;
+  const failFn = deps.markWebhookProcessingFailed ?? markWebhookProcessingFailed;
+  const recordFn = deps.recordWebhookDeliveryAttempt ?? recordWebhookDeliveryAttempt;
+  const sendFn = deps.sendBaileysTextReply ?? sendBaileysTextReply;
+
+  let dbAvailable = true;
+  let claimResult;
+  try {
+    claimResult = await beginDelivery({
+      provider: extracted.provider,
+      externalMessageId: extracted.messageId,
+      channel: extracted.channel,
+      senderId: extracted.senderId,
+    });
+  } catch (dbError) {
+    dbAvailable = false;
+    console.warn("Baileys dedup DB unavailable, fallback to in-memory:", dbError.code || dbError.message);
+    const fallbackClaim = claimWebhookMessage(extracted.provider, extracted.messageId);
+    claimResult = fallbackClaim.duplicate
+      ? { action: "ignore", reason: "duplicate_message", record: null }
+      : { action: "process_ai", untracked: true, record: null };
+  }
+
+  if (claimResult.action === "ignore") {
+    return { handled: false, duplicate: true, reason: claimResult.reason };
+  }
+
+  if (claimResult.action === "retry_delivery") {
+    const existingRecord = claimResult.record;
+    const delivery = await sendFn({ to: extracted.senderId, text: existingRecord.reply_text });
+    await recordFn({
+      deliveryId: existingRecord.id,
+      deliveryResult: delivery,
+      deliveryClaimToken: existingRecord.delivery_claim_token,
+    });
+    return { handled: true, retried: true, sent: delivery.sent };
+  }
+
+  const trackedDeliveryId = claimResult.record?.id || null;
+  try {
+    const chatbotResult = await respondFn({
+      message: extracted.text,
+      senderId: extracted.senderId,
+      channel: extracted.channel,
+      useGenerative: true,
+    });
+
+    if (chatbotResult.errorMessage) {
+      if (trackedDeliveryId) {
+        await failFn({
+          deliveryId: trackedDeliveryId,
+          errorCode: `ai_http_${chatbotResult.status}`,
+          errorMessage: chatbotResult.errorMessage,
+          processingClaimToken: claimResult.record?.processing_claim_token,
+        });
+      } else if (!dbAvailable) {
+        releaseWebhookMessage(extracted.provider, extracted.messageId);
+      }
+      return { handled: false, reason: "ai_rejected_input" };
+    }
+
+    let deliveryRecord = null;
+    if (trackedDeliveryId) {
+      deliveryRecord = await saveAiFn({
+        deliveryId: trackedDeliveryId,
+        provider: extracted.provider,
+        detectedIntent: chatbotResult.data.intent,
+        aiSource: chatbotResult.data.source,
+        replyText: chatbotResult.data.reply,
+        processingClaimToken: claimResult.record?.processing_claim_token,
+      });
+      if (!deliveryRecord) {
+        return { handled: false, reason: "processing_lease_lost" };
+      }
+    }
+
+    const delivery = await sendFn({ to: extracted.senderId, text: chatbotResult.data.reply });
+
+    if (trackedDeliveryId) {
+      await recordFn({
+        deliveryId: trackedDeliveryId,
+        deliveryResult: delivery,
+        deliveryClaimToken: deliveryRecord.delivery_claim_token,
+      });
+    } else if (!dbAvailable && delivery.sent) {
+      completeWebhookMessage(extracted.provider, extracted.messageId);
+    }
+
+    return {
+      handled: true,
+      sent: delivery.sent,
+      intent: chatbotResult.data.intent,
+      deliveryStatus: delivery.status,
+    };
+  } catch (error) {
+    if (trackedDeliveryId) {
+      await failFn({
+        deliveryId: trackedDeliveryId,
+        errorCode: error.code || "baileys_processing_error",
+        errorMessage: error.message,
+        processingClaimToken: claimResult.record?.processing_claim_token,
+      }).catch(() => {});
+    } else if (!dbAvailable) {
+      releaseWebhookMessage(extracted.provider, extracted.messageId);
+    }
+    console.error("Baileys message processing error:", error.message);
+    return { handled: false, reason: "processing_error" };
+  }
+}
+
+export function calculateReconnectDelayMs(attempts, statusCode) {
+  if (statusCode === DisconnectReason.restartRequired) {
+    return 1_000;
+  }
+  const exp = Math.min(attempts, 5);
+  return Math.min(BACKOFF_INITIAL_MS * (2 ** exp), BACKOFF_MAX_MS);
+}
+
+function clearReconnectTimer() {
+  if (runtime.reconnectTimer) {
+    clearTimeout(runtime.reconnectTimer);
+    runtime.reconnectTimer = null;
+  }
+}
+
+function scheduleReconnect(statusCode) {
+  if (runtime.shuttingDown || runtime.reconnectTimer) {
+    return;
+  }
+  const delayMs = calculateReconnectDelayMs(runtime.reconnectAttempts, statusCode);
+  runtime.reconnectAttempts += 1;
+  runtime.status = "reconnecting";
+  console.log(`[Baileys] Menjadwalkan reconnect #${runtime.reconnectAttempts} dalam ${delayMs} ms.`);
+  runtime.reconnectTimer = setTimeout(() => {
+    runtime.reconnectTimer = null;
+    startBaileysClient().catch((err) => {
+      console.error("[Baileys] Reconnect gagal:", err.message);
+    });
+  }, delayMs);
+}
+
+async function clearSessionDirectory(sessionDir) {
+  await rm(sessionDir, { recursive: true, force: true });
+}
+
+function closeActiveSocket() {
+  const active = runtime.sock;
+  runtime.sock = null;
+  if (!active) return;
+  try {
+    active.ev.removeAllListeners();
+  } catch {
+    // ignore listener cleanup errors
+  }
+  try {
+    active.end(undefined);
+  } catch {
+    // ignore socket close errors
+  }
+}
+
+export async function startBaileysClient() {
+  const config = getBaileysRuntimeConfig();
+  if (!config.enabled) {
+    return null;
+  }
+
+  if (runtime.shuttingDown || runtime.starting || runtime.sock) {
+    return runtime.sock;
+  }
+
+  clearReconnectTimer();
+  runtime.starting = true;
+  runtime.status = "connecting";
+  runtime.lastError = null;
+  const socketId = ++runtime.activeSocketId;
+
+  try {
+    const { state, saveCreds } = await useMultiFileAuthState(config.sessionDir);
+
+    if (runtime.shuttingDown) {
+      return null;
+    }
+
+    const sock = makeWASocket({
+      auth: {
+        creds: state.creds,
+        keys: makeCacheableSignalKeyStore(state.keys, silentLogger),
+      },
+      logger: silentLogger,
+      markOnlineOnConnect: false,
+      syncFullHistory: false,
+      shouldIgnoreJid: (jid) =>
+        isJidGroup(jid) || isJidBroadcast(jid) || isJidStatusBroadcast(jid) || isJidNewsletter(jid),
+    });
+
+    runtime.sock = sock;
+
+    sock.ev.on("creds.update", () => {
+      saveCreds().catch((err) => {
+        console.error("[Baileys] Gagal menyimpan creds:", err.message);
+      });
+    });
+
+    sock.ev.on("connection.update", async (update) => {
+      if (runtime.activeSocketId !== socketId) return;
+      const { connection, lastDisconnect, qr } = update;
+
+      if (qr) {
+        runtime.qrPending = true;
+        runtime.status = "awaiting_qr";
+        if (config.pairingEnabled) {
+          console.log("\n[Baileys] Scan QR Code berikut di WhatsApp > Perangkat Tertaut:");
+          qrcode.generate(qr, { small: true });
+        } else {
+          console.warn("[Baileys] QR Code dibutuhkan tetapi WHATSAPP_PAIRING=false; pairing ditunda.");
+        }
+      }
+
+      if (connection === "open") {
+        runtime.qrPending = false;
+        runtime.reconnectAttempts = 0;
+        runtime.status = "open";
+        runtime.connectedAt = new Date().toISOString();
+        runtime.lastError = null;
+        console.log("[Baileys] Terhubung ke WhatsApp.");
+      }
+
+      if (connection === "close") {
+        runtime.qrPending = false;
+        closeActiveSocket();
+        const statusCode = lastDisconnect?.error instanceof Boom
+          ? lastDisconnect.error.output?.statusCode
+          : lastDisconnect?.error?.output?.statusCode ?? null;
+        runtime.lastDisconnectCode = statusCode;
+        runtime.lastDisconnectAt = new Date().toISOString();
+
+        if (runtime.shuttingDown) {
+          runtime.status = "stopped";
+          return;
+        }
+
+        if (statusCode === DisconnectReason.loggedOut) {
+          runtime.status = "logged_out";
+          runtime.lastError = "logged_out";
+          console.warn("[Baileys] Session logout (401). Menghapus session lokal agar bisa pairing ulang.");
+          await clearSessionDirectory(config.sessionDir).catch(() => {});
+          if (config.pairingEnabled) {
+            scheduleReconnect(statusCode);
+          }
+          return;
+        }
+
+        if (statusCode === DisconnectReason.connectionReplaced) {
+          runtime.status = "conflict";
+          runtime.lastError = "connection_replaced";
+          console.error("[Baileys] Koneksi digantikan klien lain (440). Reconnect otomatis dihentikan.");
+          return;
+        }
+
+        runtime.lastError = statusCode ? `disconnect_${statusCode}` : "connection_closed";
+        scheduleReconnect(statusCode);
+      }
+    });
+
+    sock.ev.on("messages.upsert", async ({ messages, type }) => {
+      if (runtime.activeSocketId !== socketId) return;
+      if (type !== "notify") return;
+      for (const msg of messages) {
+        await handleBaileysIncomingMessage(msg);
+      }
+    });
+
+    return sock;
+  } catch (error) {
+    runtime.lastError = error.message;
+    runtime.status = "reconnecting";
+    closeActiveSocket();
+    scheduleReconnect(null);
+    return null;
+  } finally {
+    runtime.starting = false;
+  }
+}
+
+export async function stopBaileysClient() {
+  runtime.shuttingDown = true;
+  clearReconnectTimer();
+  runtime.qrPending = false;
+  closeActiveSocket();
+  runtime.status = "stopped";
+}
+
+export function resetBaileysRuntimeForTest() {
+  clearReconnectTimer();
+  closeActiveSocket();
+  runtime.starting = false;
+  runtime.shuttingDown = false;
+  runtime.reconnectAttempts = 0;
+  runtime.status = "idle";
+  runtime.connectedAt = null;
+  runtime.lastDisconnectCode = null;
+  runtime.lastDisconnectAt = null;
+  runtime.lastError = null;
+  runtime.qrPending = false;
+  runtime.activeSocketId = 0;
+  runtime.replyTimestamps = [];
+}

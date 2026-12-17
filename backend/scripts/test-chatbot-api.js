@@ -405,6 +405,7 @@ if (schemaCreated) {
     "006_product_units.sql",
     "007_webhook_processing_recovery.sql",
     "011_chatbot_settings.sql",
+    "015_baileys_provider.sql",
   ]) {
     await pool.query(
       await readFile(new URL("../src/database/migrations/" + filename, import.meta.url), "utf8"),
