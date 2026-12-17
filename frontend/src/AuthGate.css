@@ -1,6 +1,6 @@
 .login-page {
   --login-side: #1f4b4f;
-  --login-bg: #e4ecec;
+  --login-bg: #f6f7f5;
   --login-yolk: #f2b53a;
   --login-ink: #172321;
   --login-muted: #53625f;
@@ -12,61 +12,143 @@
   letter-spacing: -.02em;
 }
 
-/* Full-screen: liquid teal panel on the left, form on the right. */
-.login-card { display: grid; grid-template-columns: 56% minmax(0, 1fr); min-height: 100svh; }
-
-.login-brand {
-  position: relative;
-  display: grid;
-  place-content: center;
-  justify-items: center;
-  gap: 30px;
-  padding: 14% 30% 4% 28px; /* content sits in the wide lower part of the S */
-  background: var(--login-side);
-  /* S-shaped liquid edge; the SVG path slowly morphs between two outlines. */
-  --login-shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' preserveAspectRatio='none'%3E%3Cpath d='M0 0H62C48 14 52 30 68 42C88 56 100 68 94 84C90 94 78 100 64 100H0Z'%3E%3Canimate attributeName='d' dur='9s' repeatCount='indefinite' calcMode='spline' keyTimes='0;.5;1' keySplines='.45 0 .55 1;.45 0 .55 1' values='M0 0H62C48 14 52 30 68 42C88 56 100 68 94 84C90 94 78 100 64 100H0Z;M0 0H58C46 16 50 32 66 44C86 58 98 70 92 86C88 95 76 100 62 100H0Z;M0 0H62C48 14 52 30 68 42C88 56 100 68 94 84C90 94 78 100 64 100H0Z'/%3E%3C/path%3E%3C/svg%3E");
-  --login-shape-still: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' preserveAspectRatio='none'%3E%3Cpath d='M0 0H62C48 14 52 30 68 42C88 56 100 68 94 84C90 94 78 100 64 100H0Z'%3E%3C/path%3E%3C/svg%3E");
-  -webkit-mask: var(--login-shape) 0 0 / 100% 100% no-repeat;
-  mask: var(--login-shape) 0 0 / 100% 100% no-repeat;
+/* Full-screen: liquid teal panel and form. The panel sweeps to the other side for password recovery;
+   overflow: clip stops content rising into place (translateY) from adding a scrollbar meanwhile. */
+.login-card { position: relative; display: grid; grid-template-columns: 45% minmax(0, 1fr); min-height: 100svh; overflow: clip; }
+.login-brand { grid-row: 1; grid-column: 1; display: grid; place-content: center; justify-items: center; gap: 28px; padding: 48px 32px; }
+.login-main { grid-row: 1; grid-column: 2; }
+@media (min-width: 761px) {
+  .login-card[data-side="right"] { grid-template-columns: minmax(0, 1fr) 45%; }
+  .login-card[data-side="right"] .login-brand { grid-column: 2; }
+  .login-card[data-side="right"] .login-main { grid-column: 1; }
 }
+/* Teal liquid layer. Its shapes (--wave-*) are set on .login-card from loginWave.js, the one place that defines them. */
+.login-card::before {
+  content: ''; position: absolute; inset: 0; background: var(--login-side);
+  clip-path: var(--wave-left); animation: login-wave-left 9s ease-in-out infinite;
+}
+.login-card[data-side="right"]::before { clip-path: var(--wave-right); animation: login-wave-right 9s ease-in-out infinite; }
+/* Only while switching sides. */
+@media (min-width: 761px) and (prefers-reduced-motion: no-preference) {
+  /* The liquid sweep itself runs from loginWave.js; the slow idle wave pauses meanwhile. */
+  .login-card[data-sweeping]::before { animation: none; }
+  /* The egg or eyes fade out where they are, move while invisible (go() flips the side at .33s), and fade back in
+     once the panel has passed; the new form waits as long. */
+  .login-card[data-sweeping] .login-brand { animation: login-brand-swap 1.15s both; }
+  .login-card[data-sweeping] .login-form { --enter: .7s; }
+}
+@keyframes login-brand-swap {
+  0% { opacity: 1; transform: none; animation-timing-function: ease-in-out; }
+  26% { opacity: 0; transform: none; }
+  27%, 61% { opacity: 0; transform: translateY(8px); animation-timing-function: cubic-bezier(.2, .7, .2, 1); }
+  100% { opacity: 1; transform: none; }
+}
+@keyframes login-wave-left { 50% { clip-path: var(--wave-left-idle); } }
+@keyframes login-wave-right { 50% { clip-path: var(--wave-right-idle); } }
 
-/* The one memorable thing: a big yolk-coloured egg that settles once when the page opens. */
+/* The one memorable thing: a big yolk-coloured egg that drops into the frame, when the page opens and back from
+   recovery. The delay makes it land as the panel arrives (go() puts the egg back .33s after the click). */
 .login-egg {
+  --drop: calc(-50vh - 100%); /* just above the screen, wherever the egg sits */
   width: clamp(133px, 17vw, 213px);
   aspect-ratio: 3 / 4;
   border-radius: 52% 52% 48% 48% / 63% 63% 37% 37%;
   background: radial-gradient(circle at 35% 30%, #ffd98a 0 18%, var(--login-yolk) 52%, #d99c1c 100%);
-  box-shadow: 0 27px 0 -11px #00000026, 0 0 0 12px #ffffff0d;
+  box-shadow: 0 26px 36px -20px #0000004d;
   transform: rotate(-8deg);
   transform-origin: 50% 90%;
-  animation: login-egg-settle 1.1s cubic-bezier(.3, 1.5, .5, 1) both, login-egg-wobble 6s ease-in-out 1.1s infinite;
+  animation: login-egg-drop 1.2s .27s both, login-egg-rock 1.6s cubic-bezier(.37, 0, .63, 1) .82s both, login-egg-wobble 6s ease-in-out 1.47s infinite;
 }
-/* Yolk stays soft: the outline slowly breathes after it settles. */
+/* Yolk stays soft: the outline slowly breathes after it lands. */
 @keyframes login-egg-wobble {
   0%, 100% { border-radius: 52% 52% 48% 48% / 63% 63% 37% 37%; }
   33% { border-radius: 56% 48% 52% 44% / 60% 66% 34% 40%; }
   66% { border-radius: 48% 55% 45% 52% / 66% 60% 40% 34%; }
 }
-@keyframes login-egg-settle {
-  0% { transform: rotate(10deg) translateY(-12px); }
-  45% { transform: rotate(-14deg); }
-  70% { transform: rotate(-5deg); }
-  100% { transform: rotate(-8deg); }
+/* Falls with gravity (speeding up, stretching), squashes on landing and bounces twice, smaller. */
+@keyframes login-egg-drop {
+  0% { transform: translateY(var(--drop)) rotate(14deg) scale(1); animation-timing-function: cubic-bezier(.33, 0, .67, .33); }
+  46% { transform: translateY(0) rotate(-8deg) scale(.92, 1.1); animation-timing-function: cubic-bezier(0, .55, .45, 1); }
+  53% { transform: translateY(0) rotate(-8deg) scale(1.12, .84); animation-timing-function: cubic-bezier(.33, .67, .67, 1); }
+  66% { transform: translateY(-9%) rotate(-8deg) scale(.98, 1.03); animation-timing-function: cubic-bezier(.33, 0, .67, .33); }
+  78% { transform: translateY(0) rotate(-8deg) scale(1.05, .94); animation-timing-function: cubic-bezier(.33, .67, .67, 1); }
+  85% { transform: translateY(-2%) rotate(-8deg) scale(1); animation-timing-function: cubic-bezier(.33, 0, .67, .33); }
+  91% { transform: translateY(0) rotate(-8deg) scale(1.02, .98); animation-timing-function: ease-out; }
+  100% { transform: translateY(0) rotate(-8deg) scale(1); }
+}
+/* From the moment it lands it keeps turning the way it fell, then rocks left and right on its round bottom, rolling
+   a little each way and less each time, until it rests (rotate and translate add to the drop's transform). */
+@keyframes login-egg-rock {
+  0% { rotate: 0deg; translate: 0; animation-timing-function: cubic-bezier(.61, 1, .88, 1); }
+  9% { rotate: -12deg; translate: -7%; }
+  27% { rotate: 9deg; translate: 5%; }
+  46% { rotate: -6deg; translate: -3.5%; }
+  64% { rotate: 3.5deg; translate: 2%; }
+  82% { rotate: -1.5deg; translate: -1%; }
+  100% { rotate: 0deg; translate: 0; }
 }
 
+/* Recovery shows two eyes in place of the egg (RecoveryEye); the glow is their light bleeding into the dark panel. */
+.login-eyes { display: flex; gap: clamp(8px, 1.2vw, 16px); }
+.login-eye {
+  display: block; width: clamp(124px, 13vw, 190px); height: auto;
+  filter: blur(.6px) drop-shadow(0 0 6px #e6f0ef66) drop-shadow(0 0 30px #e6f0ef47); transition: filter .3s;
+}
+.login-eye-iris { transition: transform .3s cubic-bezier(.2, .7, .2, 1); }
+/* The lids wait outside the eye (--lid-open: the upper one travels about 3.5 times as far as the lower, like a real
+   eye) and meet, fully shut, while anything is typed in recovery (email, OTP, new password), as the tagline says.
+   The keyframes below move each lid by its own --lid-open. */
+.login-eyelid { --lid-open: -78px; transform: translateY(var(--lid-open)); transition: transform .25s cubic-bezier(.4, 0, .2, 1); }
+.login-eyelid-lower { --lid-open: 22px; }
+.login-card:has(.login-recover input:not([readonly]):focus) .login-eyelid { transform: none; }
+.login-card:has(.login-recover input:not([readonly]):focus) .login-eye { filter: blur(.6px) drop-shadow(0 0 6px #e6f0ef00) drop-shadow(0 0 30px #e6f0ef00); }
+@media (prefers-reduced-motion: no-preference) {
+  /* Open: the lids lift and the eyes pop (when they appear and after typing), then blink once and twice per loop,
+     both eyes together, squashing a little each time. The opening runs as an animation because a transition does not
+     start when the closed-eye animations end; it comes last in each list, as later animations win. */
+  .login-eye { animation: login-eye-blink 7s .25s infinite, login-eye-wake .45s ease-out; }
+  .login-eyelid { animation: login-blink 7s .25s infinite, login-eye-open .25s cubic-bezier(0, .55, .45, 1); }
+  /* Typing: the lids squeeze shut past each other (no gap ever opens), then keep pressing gently while closed. */
+  .login-card:has(.login-recover input:not([readonly]):focus) .login-eye { animation: login-eye-squeeze .45s; }
+  .login-card:has(.login-recover input:not([readonly]):focus) .login-eyelid { animation: login-eye-shut .45s both, login-eye-press 2.6s .45s ease-in-out infinite; }
+}
+/* Like a real blink: the lids close fast (ease-in), hold a moment, and open slower (ease-out). */
+@keyframes login-blink {
+  0%, 44%, 48%, 90%, 96.5%, 100% { transform: translateY(var(--lid-open)); animation-timing-function: cubic-bezier(.55, 0, 1, .45); }
+  45.2%, 45.8%, 91.2%, 93.6% { transform: none; animation-timing-function: cubic-bezier(0, .55, .45, 1); }
+  92.4% { transform: translateY(calc(var(--lid-open) * .55)); animation-timing-function: cubic-bezier(.55, 0, 1, .45); }
+}
+@keyframes login-eye-blink {
+  0%, 44%, 49%, 90%, 97.5%, 100% { transform: none; }
+  45.2%, 45.8%, 91.2%, 93.6% { transform: scale(1.02, .92); }
+  92.4% { transform: scale(1.01, .96); }
+  47%, 95.5% { transform: scale(.995, 1.03); }
+}
+@keyframes login-eye-wake { 0% { transform: scale(1, .9); } 60% { transform: scale(.99, 1.05); } }
+@keyframes login-eye-open { from { transform: none; } }
+@keyframes login-eye-shut {
+  0% { transform: translateY(var(--lid-open)); animation-timing-function: cubic-bezier(.55, 0, 1, .45); }
+  50% { transform: translateY(calc(var(--lid-open) * -.08)); animation-timing-function: cubic-bezier(.3, 0, .3, 1); }
+  100% { transform: none; }
+}
+@keyframes login-eye-squeeze { 50% { transform: scale(1.05, .84); } 75% { transform: scale(.99, 1.03); } }
+@keyframes login-eye-press { 0%, 100% { transform: none; } 50% { transform: translateY(calc(var(--lid-open) * -.04)); } }
 
-.login-egg, .login-store { position: relative; z-index: 1; }
+/* Brand and form paint above the teal layer, also while it sweeps across. */
+.login-brand, .login-main { position: relative; z-index: 1; }
 
 .login-store { margin: 0; max-width: 18ch; text-align: center; color: #e6f0ef; font-size: clamp(21px, 2.4vw, 30px); font-weight: 700; line-height: 1.15; letter-spacing: -.04em; }
+/* A joke about what the egg or eyes do; it sits closer under the name than the brand's 28px gap. */
+.login-tagline { margin: -16px 0 0; text-align: center; color: #a9c4c2; font-size: clamp(14px, 1.2vw, 16px); line-height: 1.5; text-wrap: balance; }
 
-.login-main { display: grid; place-items: center; padding: 43px clamp(18px, 4vw, 56px) 43px 0; }
-.login-form { display: grid; gap: 16px; width: min(100%, 391px); }
+.login-main { display: grid; place-items: center; padding: 48px clamp(24px, 5vw, 72px); }
+.login-form { display: grid; gap: 18px; width: min(100%, 360px); }
 .login-form h1 { margin: 0; font-size: clamp(24px, 3vw, 32px); font-weight: 800; line-height: 1.15; letter-spacing: -.03em; }
-.login-lead { margin: -5px 0 7px; color: var(--login-muted); }
+.login-lead { margin: -10px 0 10px; color: var(--login-muted); }
 .login-form label { display: grid; gap: 6px; font-weight: 600; }
 .login-form input {
-  width: 100%; min-height: 56px; padding: 11px 16px;
-  border: 1px solid #b9c8c6; border-radius: 12px; color: inherit; font: inherit; font-weight: 400;
+  width: 100%; min-height: 56px; padding: 11px 20px;
+  border: 1px solid #c4d0ce; border-radius: 9999px; color: inherit; font: inherit; font-weight: 400;
   /* Liquid underline: a yolk wave that fills in and keeps flowing while the field has focus. */
   background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='6'%3E%3Cpath d='M0 3Q10 0 20 3T40 3V6H0Z' fill='%23f2b53a'/%3E%3C/svg%3E") repeat-x 0 100% / 40px 0;
   transition: background-size .35s cubic-bezier(.3, 1.4, .5, 1), border-color .25s, box-shadow .25s;
@@ -74,17 +156,19 @@
 /* The wave already starts flowing when the mouse comes over the field; focus adds the yolk border. */
 .login-form input:hover, .login-form input:focus { background-size: 40px 6px; animation: login-wave-x-40 1.4s linear infinite; }
 .login-form input:hover { border-color: #e2c27d; }
-.login-form input:focus { border-color: var(--login-yolk); box-shadow: 0 6px 18px -10px #d99c1c; }
+.login-form input:focus { border-color: #b47a1c; box-shadow: 0 0 0 4px #f2b53a59; }
+/* The yolk ring above is the focus indicator for fields; no second outline around it. */
+.login-form input:focus-visible { outline: none; }
 @keyframes login-wave-x-40 { to { background-position: 40px 100%; } }
 .login-password { position: relative; display: block; }
 .login-password input { padding-right: 117px; }
 .login-password button {
-  position: absolute; inset: 6px 6px 6px auto; padding: 0 12px;
-  border: 0; border-radius: 9px; background: #e3eeee; color: var(--login-side); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+  position: absolute; inset: 6px 6px 6px auto; padding: 0 14px;
+  border: 0; border-radius: 9999px; background: #e3eeee; color: var(--login-side); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
 }
 .login-submit {
   position: relative; overflow: hidden; isolation: isolate;
-  min-height: 52px; margin-top: 5px; border: 1px solid #d99c1c; border-radius: 12px;
+  min-height: 54px; margin-top: 6px; border: 1px solid #d99c1c; border-radius: 9999px;
   background: var(--login-yolk); color: #2b2005; font: inherit; font-weight: 700; cursor: pointer;
   transition: transform .2s;
 }
@@ -109,23 +193,20 @@
 @keyframes login-fill { from { transform: translateY(90%); } to { transform: translateY(5%); } }
 
 /* Switching login / forgot / reset remounts the form, so its parts flow in again one after another. */
-.login-form > * { animation: login-rise .6s cubic-bezier(.2, 1.2, .4, 1) both; }
-.login-form > :nth-child(2) { animation-delay: .05s; }
-.login-form > :nth-child(3) { animation-delay: .1s; }
-.login-form > :nth-child(4) { animation-delay: .15s; }
-.login-form > :nth-child(5) { animation-delay: .2s; }
-.login-form > :nth-child(6) { animation-delay: .25s; }
-.login-form > :nth-child(n+7) { animation-delay: .3s; }
+.login-form > * { animation: login-rise .35s cubic-bezier(.2, .7, .2, 1) both; animation-delay: calc(var(--enter, 0s) + var(--i, 0) * 30ms); }
+.login-form > :nth-child(2) { --i: 1; }
+.login-form > :nth-child(3) { --i: 2; }
+.login-form > :nth-child(4) { --i: 3; }
+.login-form > :nth-child(n+5) { --i: 4; }
 @keyframes login-rise {
-  from { opacity: 0; transform: translateY(16px) scale(.97); filter: blur(6px); }
-  to { opacity: 1; transform: none; filter: none; }
+  from { opacity: 0; transform: translateY(8px); }
 }
 .login-form > .login-error { animation: login-drip .5s cubic-bezier(.3, 1.6, .5, 1) both; transform-origin: 50% 0; }
 @keyframes login-drip {
   from { opacity: 0; transform: scaleY(.4); }
   to { opacity: 1; transform: none; }
 }
-.login-error, .login-notice { margin: 0; padding: 11px 13px; border-radius: 11px; }
+.login-error, .login-notice { margin: 0; padding: 11px 16px; border-radius: 14px; }
 .login-error { background: #fff3f0; border: 1px solid #eac3bb; color: #a12e21; }
 .login-notice { background: #fff; border: 1px solid #cfdcdb; color: var(--login-side); }
 .login-help { margin: 4px 0 0; color: var(--login-muted); font-size: 15px; }
@@ -136,10 +217,15 @@
 
 @media (max-width: 760px) {
   .login-card { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
-  .login-brand { grid-auto-flow: column; justify-content: start; gap: 16px; }
-  .login-egg { width: 44px; box-shadow: none; }
+  .login-card::before { display: none; }
+  .login-card .login-brand { grid-column: 1; grid-row: 1; background: var(--login-side); -webkit-mask: var(--login-shape) 0 0 / 100% 100% no-repeat; mask: var(--login-shape) 0 0 / 100% 100% no-repeat; }
+  .login-card .login-main { grid-column: 1; grid-row: 2; }
+  .login-brand { grid-auto-flow: column; justify-content: start; align-items: center; gap: 16px; }
+  .login-egg { --drop: -180%; width: 44px; box-shadow: none; }
+  .login-eye { width: 60px; }
   .login-store { text-align: left; font-size: 20px; max-width: none; }
-  .login-main { place-items: start center; padding: 32px 20px; }
+  .login-tagline { display: none; }
+  .login-card .login-main { place-items: start center; padding: 32px 20px; }
   .login-brand {
     --login-shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' preserveAspectRatio='none'%3E%3Cpath d='M0 0H100V70C78 100 34 104 0 84Z'%3E%3Canimate attributeName='d' dur='9s' repeatCount='indefinite' calcMode='spline' keyTimes='0;.5;1' keySplines='.45 0 .55 1;.45 0 .55 1' values='M0 0H100V70C78 100 34 104 0 84Z;M0 0H100V80C74 104 30 96 0 76Z;M0 0H100V70C78 100 34 104 0 84Z'/%3E%3C/path%3E%3C/svg%3E");
     --login-shape-still: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' preserveAspectRatio='none'%3E%3Cpath d='M0 0H100V70C78 100 34 104 0 84Z'%3E%3C/path%3E%3C/svg%3E");
@@ -148,22 +234,23 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .login-brand { -webkit-mask-image: var(--login-shape-still); mask-image: var(--login-shape-still); }
+  .login-card .login-brand { -webkit-mask-image: var(--login-shape-still); mask-image: var(--login-shape-still); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .login-egg, .login-form > *, .login-form input:hover, .login-form input:focus, .login-submit::before { animation: none; }
+  .login-card::before, .login-card .login-brand, .login-egg, .login-form > *, .login-form input:hover, .login-form input:focus, .login-submit::before { animation: none; }
 }
 
 .login-link {
-  justify-self: start; display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px;
-  border: 0; border-radius: 10px; background: #1f4b4f0d; color: var(--login-side);
+  justify-self: center; display: inline-flex; align-items: center; min-height: 44px; padding: 0 6px;
+  border: 0; border-radius: 8px; background: none; color: var(--login-side);
   font: inherit; font-size: 15px; font-weight: 600; text-decoration: underline; text-decoration-color: #1f4b4f59; text-underline-offset: 5px;
-  cursor: pointer; transition: background-color .2s, text-decoration-color .2s;
+  cursor: pointer; transition: color .2s, text-decoration-color .2s;
 }
-.login-link:hover:not(:disabled), .login-link:focus-visible { background: #1f4b4f1f; color: var(--login-side); text-decoration-color: var(--login-yolk); }
+.login-form > .login-link { margin-top: -6px; }
+.login-link:hover:not(:disabled), .login-link:focus-visible { background: none; color: #163a3d; text-decoration-color: var(--login-yolk); }
 .login-link:disabled { color: var(--login-muted); text-decoration: none; cursor: default; }
-.login-actions { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 7px 18px; }
+.login-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 20px; margin-top: -6px; }
 .login-form input[readonly] { background: #f2f6f6; color: var(--login-muted); }
-.login-form .login-otp { font-size: 27px; font-weight: 700; letter-spacing: .5em; text-align: center; padding-left: calc(16px + .5em); }
+.login-form .login-otp { font-size: 27px; font-weight: 700; letter-spacing: .5em; text-align: center; padding-left: calc(20px + .5em); }
 .login-form .login-otp::placeholder { color: #b9c8c6; }

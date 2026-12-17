@@ -1,9 +1,10 @@
-import { Activity, useEffect, useState } from 'react'
+import { Activity, useEffect, useRef, useState } from 'react'
 import './AuthGate.css'
 import { apiRequest, unauthorizedEvent } from './dashboardApi.js'
 import { restrictToOffline } from './apiFetch.js'
 import { offlineAuth } from './offlineAuth.js'
 import { readDashboardProfile } from './DashboardProfile.jsx'
+import { panelShapes, sweepFrames } from './loginWave.js'
 
 const accountKey = 'indo-telur-account-v1'
 const logoutKey = 'indo-telur-logout-pending-v1'
@@ -59,8 +60,86 @@ function PasswordInput({ name, autoComplete, minLength }) {
   )
 }
 
+// Light flecks in the iris, pointing out from the pupil; fixed positions, so they never jump between renders.
+const flecks = Array.from({ length: 48 }, (_, i) => {
+  const angle = i * 2.39996 // golden angle: spreads them evenly without a visible pattern
+  const from = 21 + (i * 7) % 15
+  return [Math.cos(angle), Math.sin(angle), from, from + (i * 5) % 6]
+})
+
+// Recovery shows two eyes instead of the egg: the yolk is the iris and they follow the mouse; they blink and
+// close while the email is typed (AuthGate.css). name keeps the SVG ids unique per eye.
+function RecoveryEye({ name }) {
+  const eye = useRef(null)
+  const iris = useRef(null)
+  useEffect(() => {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    let frame = 0
+    function look({ clientX, clientY }) {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        const box = eye.current.getBoundingClientRect()
+        const dx = clientX - box.left - box.width / 2
+        const dy = clientY - box.top - box.height / 2
+        const angle = Math.atan2(dy, dx)
+        const reach = Math.min(1, Math.hypot(dx, dy) / 360) // looks fully aside once the mouse is 360px away
+        iris.current.style.transform = `translate(${Math.cos(angle) * 40 * reach}px, ${Math.sin(angle) * 10 * reach}px)`
+      })
+    }
+    addEventListener('pointermove', look)
+    return () => {
+      removeEventListener('pointermove', look)
+      cancelAnimationFrame(frame)
+    }
+  }, [])
+  return (
+    <svg ref={eye} className="login-eye" viewBox="0 0 240 100">
+      <defs>
+        <clipPath id={`${name}-shape`}><path d="M6 50C60 -12 180 -12 234 50C180 112 60 112 6 50Z" /></clipPath>
+        <radialGradient id={`${name}-white`} cx="120" cy="50" r="120" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor="#f6f7f5" />
+          <stop offset=".45" stopColor="#dfeae8" />
+          <stop offset="1" stopColor="#8fb0ae" />
+        </radialGradient>
+        <radialGradient id={`${name}-yolk`} cx=".38" cy=".32" r=".75">
+          <stop offset="0" stopColor="#ffd98a" />
+          <stop offset=".5" stopColor="#f2b53a" />
+          <stop offset="1" stopColor="#c98a18" />
+        </radialGradient>
+        <linearGradient id={`${name}-lid`} x2="0" y2="1">
+          <stop offset="0" stopColor="#2f666a" />
+          <stop offset="1" stopColor="#245559" />
+        </linearGradient>
+      </defs>
+      <g clipPath={`url(#${name}-shape)`}>
+        <rect width="240" height="100" fill={`url(#${name}-white)`} />
+        <g ref={iris} className="login-eye-iris">
+          <circle cx="117" cy="50" r="52" fill="#fff" opacity=".45" />
+          <circle cx="121.5" cy="54.5" r="41" fill="#d9762a" />
+          <circle cx="120" cy="53" r="41" fill={`url(#${name}-yolk)`} />
+          <g stroke="#fff4d6" strokeLinecap="round" opacity=".85">
+            {flecks.map(([cos, sin, from, to], i) => (
+              <line key={i} x1={120 + cos * from} y1={53 + sin * from} x2={120 + cos * to} y2={53 + sin * to} strokeWidth={[1.1, 1.7, 2.4][i % 3]} />
+            ))}
+          </g>
+          <circle cx="120" cy="52" r="17" fill="#173b3e" />
+        </g>
+        {/* Lids: they wait above and below the eye and, shut, meet on the same curve a little below the middle. */}
+        <path className="login-eyelid login-eyelid-lower" d="M0 50H6C60 87 180 87 234 50H240V130H0Z" fill="#26575b" stroke="#1b4447" />
+        <path className="login-eyelid" d="M0 50H6C60 87 180 87 234 50H240V-30H0Z" fill={`url(#${name}-lid)`} stroke="#163a3d" strokeWidth="1.5" />
+      </g>
+    </svg>
+  )
+}
+
 function LoginPage({ signIn, notice: initialNotice }) {
   const [mode, setMode] = useState('login')
+  // Password recovery puts the teal panel on the right; the wave sweeps across on every switch. side follows mode,
+  // but during a sweep only once the egg or eyes have faded out where they were (see go).
+  const [side, setSide] = useState('left')
+  const [sweeping, setSweeping] = useState(false)
+  const card = useRef(null)
+  const sideTarget = useRef('left')
   const [email, setEmail] = useState('')
   const [username, setUsername] = useState('')
   const [busy, setBusy] = useState(false)
@@ -93,6 +172,18 @@ function LoginPage({ signIn, notice: initialNotice }) {
   }, [resendAt])
 
   function go(nextMode, message = '') {
+    const nextSide = nextMode === 'login' ? 'left' : 'right'
+    sideTarget.current = nextSide
+    if (nextSide !== side) {
+      // Wide screens only, like the CSS; phones keep the band on top and reduced motion just swaps sides.
+      if (card.current?.animate && !matchMedia('(max-width: 760px), (prefers-reduced-motion: reduce)').matches) {
+        setSweeping(true)
+        const done = () => setSweeping(false)
+        card.current.animate(sweepFrames(nextSide), { duration: 1200, pseudoElement: '::before' }).finished.then(done, done)
+        // The egg or eyes fade out first (AuthGate.css); a click meanwhile changes the target, so side matches mode.
+        setTimeout(() => setSide(sideTarget.current), 330)
+      } else setSide(nextSide)
+    }
     setMode(nextMode)
     setError('')
     setNotice(message)
@@ -171,10 +262,13 @@ function LoginPage({ signIn, notice: initialNotice }) {
 
   return (
     <div className="login-page">
-      <div className="login-card">
+      <div ref={card} className="login-card" style={panelShapes} data-side={side} data-sweeping={sweeping || undefined}>
       <section className="login-brand" aria-hidden="true">
-        <div className="login-egg" />
+        {side === 'left' ? <div className="login-egg" /> : <div className="login-eyes"><RecoveryEye name="eye-l" /><RecoveryEye name="eye-r" /></div>}
         <p className="login-store">{storeName}</p>
+        <p className="login-tagline">{side === 'left'
+          ? <>Jatuh pun tetap utuh,<br />begitu juga catatan tokomu.</>
+          : <>Tenang, kami tidak mengintip.<br />Mata kami terpejam selama kamu mengetik.</>}</p>
       </section>
       <main className="login-main">
         {mode === 'login' && (
@@ -192,7 +286,7 @@ function LoginPage({ signIn, notice: initialNotice }) {
           </form>
         )}
         {mode === 'forgot' && (
-          <form key="forgot" className="login-form" onSubmit={requestCode}>
+          <form key="forgot" className="login-form login-recover" onSubmit={requestCode}>
             <h1>Pulihkan akun</h1>
             <p className="login-lead">Kode 6 digit dikirim ke email pemulihan yang sudah diverifikasi.</p>
             {emailField}
@@ -202,7 +296,7 @@ function LoginPage({ signIn, notice: initialNotice }) {
           </form>
         )}
         {mode === 'reset' && (
-          <form key="reset" className="login-form" onSubmit={resetPassword}>
+          <form key="reset" className="login-form login-recover" onSubmit={resetPassword}>
             <h1>Masukkan kode OTP</h1>
             {notice && <p className="login-notice" role="status">{notice}</p>}
             {emailField}
