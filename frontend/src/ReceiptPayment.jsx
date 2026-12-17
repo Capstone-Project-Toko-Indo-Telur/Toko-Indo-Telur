@@ -30,7 +30,7 @@ export default function ReceiptPayment({ receipt, record, busy, offline }) {
     }
   }
 
-  return <section className="nota-order-panel nota-detail-status" aria-label="Pembayaran nota">
+  return <section className="nota-detail-status" aria-label="Pembayaran nota">
     <h2>Pembayaran</h2>
     <p><strong className={'nota-sync-badge nota-sync-' + (receipt.paymentStatus === 'paid' ? 'success' : 'pending')}>
       {labels[receipt.paymentStatus] ?? 'Status pembayaran belum tersedia'}
@@ -39,9 +39,8 @@ export default function ReceiptPayment({ receipt, record, busy, offline }) {
       {methods[receipt.paymentMethod] ?? 'Metode tidak tersedia'} · {paidDate && Number.isFinite(paidDate.getTime())
         ? timestamp.format(paidDate) + ' WITA' : 'Waktu pembayaran tidak tersedia pada data lama'}
     </p>}
-    {eligible && <button className="nota-primary" disabled={busy || offline} onClick={() => { setError(''); dialog.current.showModal() }}>Catat Pembayaran</button>}
+    {receipt.paymentStatus === 'unpaid' && <button className="nota-primary" disabled={!eligible || busy || offline} onClick={() => { setError(''); dialog.current.showModal() }}>Catat Pembayaran</button>}
     {eligible && offline && <p>Sambungkan ke server untuk mencatat pembayaran.</p>}
-    {receipt.paymentStatus === 'unpaid' && receipt.status !== 'delivered' && <p>Pembayaran dapat dicatat setelah nota diantar.</p>}
     <dialog ref={dialog} className="nota-customer-dialog" aria-labelledby="receipt-payment-title"
       onCancel={event => { if (submitting.current) event.preventDefault() }}>
       <form onSubmit={submit}>

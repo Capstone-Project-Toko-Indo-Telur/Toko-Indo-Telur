@@ -1300,7 +1300,7 @@ function AccountView({ account, setAccount, signOut, profile, editProfile, notif
     const form = new FormData(event.currentTarget)
     setSaving('account')
     try {
-      setAccount(await apiRequest('/api/auth/account', 'PUT', { username: form.get('username'), displayName: form.get('displayName'), phone: form.get('phone') }))
+      setAccount(await apiRequest('/api/auth/account', 'PUT', { username: form.get('username'), displayName: form.get('displayName') }))
       notify('success', 'Data akun disimpan.')
     } catch (error) {
       notify('error', 'Data akun belum disimpan.', error.message)
@@ -1355,11 +1355,8 @@ function AccountView({ account, setAccount, signOut, profile, editProfile, notif
           <label>Username<input name="username" defaultValue={account.username} minLength={3} maxLength={32} pattern="[a-zA-Z0-9._]+"
             autoCapitalize="none" spellCheck="false" autoComplete="username" required /></label>
           <p className="nota-account-hint">Huruf kecil, angka, titik, atau garis bawah. Dipakai saat masuk.</p>
-          <label>Nomor WhatsApp<input name="phone" type="tel" inputMode="tel" autoComplete="tel" placeholder="081234567890"
-            defaultValue={account.phone ? '0' + account.phone.slice(2) : ''} /></label>
           <button className="nota-primary" type="submit" disabled={saving !== ''}>{saving === 'account' ? 'Menyimpan…' : 'Simpan data login'}</button>
         </form>
-        <RecoveryEmail account={account} setAccount={setAccount} />
         <form className="nota-order-panel nota-account-card" onSubmit={changePassword}>
           <h2>Ganti password</h2>
           <label>Password saat ini<input name="currentPassword" type="password" autoComplete="current-password" required /></label>
@@ -1368,6 +1365,7 @@ function AccountView({ account, setAccount, signOut, profile, editProfile, notif
           <p className="nota-account-hint">Minimal 8 karakter. Perangkat lain akan otomatis keluar.</p>
           <button className="nota-primary" type="submit" disabled={saving !== ''}>{saving === 'password' ? 'Mengganti…' : 'Ganti password'}</button>
         </form>
+        <RecoveryEmail account={account} setAccount={setAccount} />
       </div>
     </div>
   )
@@ -2117,14 +2115,16 @@ function ReceiptDetail({ receipt, items, profile, back, updateStatus, busy, noti
             </div>
             {isAndroid && <button className="nota-text-button" onClick={systemPrint}>Cetak lewat browser</button>}
           </>}
-        {!receipt.local && receipt.status !== 'delivered' && <section className="nota-order-panel nota-detail-status">
-          <h2>Ubah status</h2>
-          <div>
-            {draft && <button className="nota-export" disabled={busy} onClick={() => updateStatus(receipt, 'ready')}>Tandai siap</button>}
-            <button className="nota-export" disabled={busy} onClick={() => updateStatus(receipt, 'delivered')}><Icon name="truck" /> Tandai sudah diantar</button>
-          </div>
-        </section>}
-        <ReceiptPayment receipt={receipt} record={recordPayment} busy={busy} offline={offline} />
+        <div className="nota-order-panel nota-detail-bar">
+          {!receipt.local && receipt.status !== 'delivered' && <section className="nota-detail-status">
+            <h2>Ubah status</h2>
+            <div>
+              {draft && <button className="nota-export" disabled={busy} onClick={() => updateStatus(receipt, 'ready')}>Tandai siap</button>}
+              <button className="nota-export" disabled={busy} onClick={() => updateStatus(receipt, 'delivered')}><Icon name="truck" /> Tandai sudah diantar</button>
+            </div>
+          </section>}
+          <ReceiptPayment receipt={receipt} record={recordPayment} busy={busy} offline={offline} />
+        </div>
         <button className="nota-text-button" onClick={back}><Icon name="back" /> Kembali ke riwayat</button>
       </div>
       <figure className="nota-slip">
