@@ -1,0 +1,18 @@
+[
+  "TC-FR18-03 PASS",
+  "TC-FR18-04 PASS",
+  "TC-FR18-06 PASS",
+  "TC-FR18-07 PASS",
+  "TC-FR18-01 PASS",
+  "TC-FR18-02 PASS",
+  "TC-FR18-15 PASS",
+  "TC-FR18-09 PASS",
+  "TC-FR18-10 PASS",
+  "TC-FR18-12 PASS",
+  "TC-FR18-13 PASS",
+  "TC-FR18-14 PASS",
+  "TC-FR18-11 PASS",
+  "TC-FR18-05 N/A: cancelled not a valid persisted state; constraint rejects it",
+  "TC-FR18-08 N/A: shared store, no per-receipt ownership",
+  "TC-FR18-16 covered by existing test:dashboard legacy backup cases"
+]

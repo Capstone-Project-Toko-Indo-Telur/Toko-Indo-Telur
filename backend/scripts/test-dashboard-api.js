@@ -40,6 +40,7 @@ try {
   await pool.query(await readFile(new URL("../src/database/migrations/009_password_reset_otp.sql", import.meta.url), "utf8"));
   await pool.query(await readFile(new URL("../src/database/migrations/010_income_entries.sql", import.meta.url), "utf8"));
   await pool.query(await readFile(new URL("../src/database/migrations/013_email_recovery.sql", import.meta.url), "utf8"));
+  await pool.query(await readFile(new URL("../src/database/migrations/014_qris_payment_method.sql", import.meta.url), "utf8"));
   const { hashPassword } = await import("../src/auth.js");
   await pool.query("INSERT INTO users (username, display_name, password_hash) VALUES ('uji', 'Uji', $1)", [await hashPassword("rahasia-uji")]);
   const { rows: [legacyUnpaid] } = await pool.query("SELECT payment_method, paid_at FROM transactions WHERE client_transaction_id=$1", [legacyUnpaidId]);
@@ -153,6 +154,8 @@ try {
   await request("/receipts/" + secondDraft.number + "/draft", "PUT", { status: "draft", items: [{ key: product.key, quantity: 1, price: 60000 }] }, 409);
   await request("/receipts/" + secondDraft.number + "/status", "PATCH", { status: "ready" });
   await request("/receipts/" + secondDraft.number + "/status", "PATCH", { status: "delivered" });
+  const qrisPayment = await request("/receipts/" + secondDraft.number + "/payment", "PATCH", { paymentMethod: "qris" });
+  assert.equal(qrisPayment.paymentMethod, "qris");
   assert.equal((await request()).items[0].stock, 1);
 
   const offlineClientId = randomUUID();

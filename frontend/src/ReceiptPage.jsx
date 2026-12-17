@@ -1,4 +1,5 @@
 import RecoveryEmail from './RecoveryEmail.jsx'
+import ReceiptPayment from './ReceiptPayment.jsx'
 import BluetoothPrint from './BluetoothPrint.jsx'
 import { Capacitor, registerPlugin } from '@capacitor/core'
 import { Fragment, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
@@ -876,6 +877,17 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
     }, 'Status nota gagal diperbarui.')
   }
 
+  function recordPayment(receipt, paymentMethod) {
+    return mutate(async () => {
+      const payment = await dashboardRequest('/receipts/' + encodeURIComponent(receipt.number) + '/payment',
+        'PATCH', { paymentMethod }, AbortSignal.timeout(10000))
+      await refresh()
+      // A confirmed payment remains valid even if refreshing the full snapshot fails.
+      setReceipts(current => current.map(entry => entry.number === payment.number ? { ...entry, ...payment } : entry))
+      notify('success', 'Pembayaran tercatat.', payment.number)
+    }, 'Pembayaran belum terkonfirmasi.', 'payment')
+  }
+
   async function exportBackup() {
     return mutate(async () => {
       const data = await dashboardRequest('/backup', 'POST')
@@ -1121,7 +1133,8 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
             <div hidden={Boolean(activeReceipt)}><ReceiptHistory receipts={receipts} openReceipt={openHistoryReceipt}
               exportReport={exportReport} busy={busy} exporting={activeOperation === 'report'} /></div>
             {activeReceipt && <ReceiptDetail key={activeReceipt.number} receipt={activeReceipt} items={items} profile={profile}
-              back={() => { setReceiptNumber(null); window.scrollTo(0, 0) }} updateStatus={updateReceiptStatus} busy={busy} notify={notify} />}
+              back={() => { setReceiptNumber(null); window.scrollTo(0, 0) }} updateStatus={updateReceiptStatus} busy={busy} notify={notify}
+              recordPayment={recordPayment} offline={Boolean(offlineUntil || !isOnline || loadError)} />}
           </>}
           {view === 'customers' && <CustomersView customers={directory} receipts={receipts} items={items}
             save={saveCustomer} busy={busy}
@@ -2026,7 +2039,7 @@ function receiptText(receipt, lines, { storeName, storeAddress }) {
   ].join('\n')
 }
 
-function ReceiptDetail({ receipt, items, profile, back, updateStatus, busy, notify }) {
+function ReceiptDetail({ receipt, items, profile, back, updateStatus, busy, notify, recordPayment, offline }) {
   const lines = receipt.lines ?? items.flatMap((item) => {
     const quantity = readQuantity(receipt.quantities, itemKey(item))
     return quantity ? [{ name: item.name, unit: item.unit, quantity }] : []
@@ -2111,6 +2124,7 @@ function ReceiptDetail({ receipt, items, profile, back, updateStatus, busy, noti
             <button className="nota-export" disabled={busy} onClick={() => updateStatus(receipt, 'delivered')}><Icon name="truck" /> Tandai sudah diantar</button>
           </div>
         </section>}
+        <ReceiptPayment receipt={receipt} record={recordPayment} busy={busy} offline={offline} />
         <button className="nota-text-button" onClick={back}><Icon name="back" /> Kembali ke riwayat</button>
       </div>
       <figure className="nota-slip">

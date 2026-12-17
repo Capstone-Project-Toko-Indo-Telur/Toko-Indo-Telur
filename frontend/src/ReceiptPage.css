@@ -371,7 +371,7 @@
 .nota-queue-actions { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 5px; }
 .nota-sync-list p { color: var(--nota-muted); margin-top: 2px; }
 .nota-sync-list code { font-family: Consolas, monospace; }
-.nota-sync-badge { display: flex; align-items: center; gap: 6px; border-radius: 19px; padding: 5px 12px; font-size: 14px; font-weight: 600; }
+.nota-sync-badge { display: inline-flex; width: fit-content; align-items: center; gap: 6px; border-radius: 19px; padding: 5px 12px; font-size: 14px; font-weight: 600; }
 .nota-sync-badge .nota-icon { width: 15px; height: 15px; }
 
 @media (max-width: 1080px) {
@@ -571,8 +571,11 @@
 .nota-printer { border-bottom: 1px solid var(--nota-line); color: var(--nota-muted); overflow-wrap: anywhere; }
 .nota-page .nota-printer-links button, .nota-page .nota-printer button { padding: 0; }
 .nota-printer-dialog :is(label, select) { min-width: 0; width: 100%; }
-.nota-detail-status { padding: 16px; }
-.nota-detail-status > div { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.nota-detail-status { display: grid; gap: 12px; justify-items: start; padding: 20px; }
+.nota-detail-status h2 { font-size: 20px; }
+.nota-detail-status > p { color: var(--nota-muted); }
+.nota-detail-status > div { display: flex; flex-wrap: wrap; gap: 10px; }
+.nota-page .nota-detail-status .nota-primary { min-height: 48px; padding-inline: 20px; font-weight: 700; }
 .nota-slip { margin: 7px 0 0; text-align: center; }
 .nota-slip-paper {
   position: relative; width: min(100%, 274px); margin: 0 auto; padding: 16px 11px 22px;
@@ -664,7 +667,7 @@
   .nota-page :is(.nota-tools input, .nota-tools button, .nota-item-search, .nota-customer-list input, .nota-history-date input) { min-height: 48px; }
   .nota-page .nota-export, .nota-page .nota-wide-button { min-height: 48px; font-size: 17px; }
   .nota-page .nota-categories button { min-height: 44px; padding-inline: 14px; }
-  .nota-page .nota-card { min-height: 102px; }
+  .nota-page .nota-card { min-height: 102px; }detail-status, .nota-
   .nota-card-copy strong, .nota-item-head h2 { font-size: 18px; }
   .nota-card-copy small, .nota-slip figcaption { font-size: 15px; }
   .nota-item-card, .nota-customer-profile, .nota-detail-summary, .nota-save { padding: 16px; }
