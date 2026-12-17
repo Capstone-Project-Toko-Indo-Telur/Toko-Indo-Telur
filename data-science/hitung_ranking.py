@@ -1,8 +1,8 @@
-"""Hitung urutan produk dan pelanggan dari frekuensi nota.
+"""Hitung urutan produk dari total penjualan dan pelanggan dari frekuensi nota.
 
 Script ini memakai library standar Python saja. Data dibaca dari file CSV
-dummy di folder data-science/data, lalu produk dan pelanggan diurutkan dari
-yang paling sering muncul di nota selama rentang hari yang dipilih.
+dummy di folder data-science/data, lalu produk diurutkan dari total quantity terjual dan pelanggan
+dari jumlah nota selama rentang hari yang dipilih.
 
 Contoh menjalankan dari root repository.
     python data-science/hitung_ranking.py
@@ -60,7 +60,7 @@ def angka(nilai):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Urutkan produk dan pelanggan dari frekuensi nota."
+        description="Urutkan produk dari total penjualan dan pelanggan dari frekuensi nota."
     )
     parser.add_argument(
         "--data-dir",
@@ -128,8 +128,8 @@ def main():
         if batas <= nota["tanggal"] <= acuan
     }
 
-    # Frekuensi produk dihitung dari jumlah nota berbeda, bukan total barang,
-    # karena satuan tiap produk berbeda.
+    # Skor utama produk adalah total quantity terjual. Jumlah nota berbeda
+    # hanya dipakai sebagai tie breaker jika total quantity sama.
     nota_per_produk = defaultdict(set)
     terakhir_produk = {}
     jumlah_barang = defaultdict(float)
@@ -160,6 +160,7 @@ def main():
         )
     ranking_produk.sort(
         key=lambda x: (
+            -x["jumlah_barang"],
             -x["frekuensi"],
             -(x["terakhir"].timestamp() if x["terakhir"] else 0),
             x["nama"].lower(),
@@ -209,17 +210,17 @@ def main():
         )
     )
     print()
-    print("Produk paling sering muncul di nota")
+    print("Produk dengan total penjualan terbesar")
     for nomor, baris in enumerate(ranking_produk[: args.top], start=1):
         terakhir = baris["terakhir"].date().isoformat() if baris["terakhir"] else "-"
         print(
-            "{0}. {1} | {2} nota | terakhir {3} | total {4:g} {5}".format(
+            "{0}. {1} | total {2:g} {3} | {4} nota | terakhir {5}".format(
                 nomor,
                 baris["nama"],
-                baris["frekuensi"],
-                terakhir,
                 baris["jumlah_barang"],
                 baris["satuan"],
+                baris["frekuensi"],
+                terakhir,
             )
         )
     print()

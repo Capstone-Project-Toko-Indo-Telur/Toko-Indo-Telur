@@ -56,6 +56,8 @@ Karena data penjualan riil tidak tersedia, pertanyaan 4-5 dijawab dengan data tr
 | `generate_transaksi_dummy.py`      | Script Python standalone (tanpa dependensi eksternal) | Pembuat lima tabel dataset transaksi dummy (termasuk pergerakan stok) beserta pengecekan aturan skema |
 | `notebooks/analisis_intent_produk.ipynb` | Notebook Google Colab | Dokumentasi pembuatan dataset intent, analisis pertanyaan bisnis 1-3, dan rekomendasi |
 | `notebooks/analisis_transaksi_dummy.ipynb` | Notebook Google Colab | Wrangling (assessing dan cleaning), analisis pertanyaan bisnis 4-5, validasi, dan rekomendasi bersyarat |
+| `algoritma-urutan-produk-pelanggan.md` | Dokumen algoritma | Aturan pengurutan produk dari total quantity terjual dan pelanggan dari jumlah nota beserta query yang dipakai |
+| `hitung_ranking.py` | Script Python standalone tanpa dependensi eksternal | Menghitung urutan produk dan pelanggan dari data dummy untuk memeriksa aturan algoritma |
 
 ---
 
@@ -384,3 +386,19 @@ Berlaku bila pola serupa terlihat pada data riil toko:
 ### 10.5 Keterbatasan
 
 Seluruh data dummy. Periode hanya 15 hari, sehingga pola musiman dan jam ramai tidak dianalisis. Stok disimulasikan tanpa kejadian stok habis. Hasil perlu divalidasi dengan data riil toko sebelum dipakai untuk keputusan bisnis.
+
+---
+
+## 11. Urutan Produk dan Pelanggan
+
+Algoritma ini dibuat supaya produk dengan total penjualan terbesar dan pelanggan yang paling sering membeli tampil lebih dulu dan lebih mudah dicari. Produk diurutkan dari total quantity yang terjual dalam 90 hari terakhir. Pelanggan diurutkan dari jumlah nota dalam 90 hari terakhir.
+
+Hanya nota berstatus `ready` dan `delivered` yang dihitung. Nota `draft` tidak dihitung karena belum menjadi penjualan. Stok yang tersisa juga tidak dipakai untuk menentukan urutan produk. Sebagai contoh, produk yang dipesan 50 dalam satu nota tampil di atas produk yang dipesan 1 dalam empat nota berbeda karena total penjualannya lebih besar.
+
+Kalau total quantity produk sama, produk yang muncul di jumlah nota lebih banyak tampil lebih dulu. Kalau masih sama, urutannya ditentukan dari waktu terakhir terjual lalu nama dan id. Untuk pelanggan, kalau jumlah notanya sama, pelanggan yang terakhir membeli tampil lebih dulu lalu urutannya mengikuti nama dan id. Produk dan pelanggan yang belum pernah muncul di nota tetap ditampilkan di bawah.
+
+Query pengurutan dipasang pada snapshot dashboard di `backend/src/routes/dashboard.routes.js`. Frontend tidak diubah karena urutan dari backend dipertahankan saat pencarian dan pembagian halaman. Pemilih produk dan pelanggan saat membuat nota memakai data yang sama sehingga urutan barang pada tahap 2 Nota baru sama dengan urutan pada halaman produk.
+
+Dokumen lengkapnya ada di `algoritma-urutan-produk-pelanggan.md`. Script `hitung_ranking.py` dipakai untuk memeriksa hitungan yang sama pada data dummy. Algoritma ini sudah dites dengan `npm run test:dashboard` dan tes manual di web lokal dengan membuat nota uji.
+
+Batasan algoritma ini adalah total quantity dibandingkan apa adanya walaupun satuan produk berbeda. Riwayat nota yang masih sedikit juga membuat urutannya mudah berubah. Produk baru akan berada di bawah sampai produk tersebut muncul di nota yang selesai. Rentang 90 hari masih berupa pilihan awal dan dapat disesuaikan setelah data penjualan asli terkumpul.

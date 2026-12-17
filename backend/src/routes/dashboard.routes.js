@@ -110,12 +110,14 @@ async function snapshot(client) {
   const { rows: products } = await client.query(`
     SELECT
       p.*,
+      COALESCE(s.total_terjual, 0) AS total_terjual,
       COALESCE(s.frekuensi_nota, 0) AS frekuensi_nota,
       s.terakhir_terjual
     FROM products p
     LEFT JOIN (
       SELECT
         ti.product_id,
+        SUM(ti.quantity) AS total_terjual,
         COUNT(DISTINCT ti.transaction_id) AS frekuensi_nota,
         MAX(t.transaction_date) AS terakhir_terjual
       FROM transaction_items ti
@@ -126,6 +128,7 @@ async function snapshot(client) {
       GROUP BY ti.product_id
     ) s ON s.product_id = p.id
     ORDER BY
+      total_terjual DESC,
       frekuensi_nota DESC,
       s.terakhir_terjual DESC NULLS LAST,
       p.name ASC,
