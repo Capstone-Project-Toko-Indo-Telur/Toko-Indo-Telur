@@ -4,8 +4,7 @@ Bagian Data Science untuk Capstone Project Asah 2026 (Tim A26-CS201): dataset in
 
 > **Batasan Privasi & Data (`BR-09` & `NFR-05`):**
 > Seluruh data di folder ini adalah **data sintetis/dummy**. Tidak ada nomor telepon, identitas pelanggan, maupun riwayat percakapan WhatsApp riil milik UMKM.
-> **Penting:** Data penjualan riil Toko Indo Telur tidak tersedia. Dataset transaksi dibuat sebagai data dummy (bagian 3), sehingga analisis pola penjualan, musiman, dan rekomendasi bisnis **belum dilakukan** dan, bila dilakukan, hanya berstatus demonstrasi metode.
-
+> **Penting:** Data penjualan riil Toko Indo Telur tidak tersedia. Dataset transaksi dibuat sebagai data dummy (bagian 3), sehingga analisis transaksi (bagian 10) berstatus demonstrasi metode dan bukan temuan tentang kondisi toko.
 ---
 
 ## 1. Masalah UMKM, Peran Data, dan Pertanyaan Bisnis
@@ -32,12 +31,12 @@ Toko Indo Telur adalah usaha grosir sembako di Bontang. Pesanan pelanggan (umumn
 | 2   | Pola pesan apa yang paling sering salah diklasifikasikan, dan perbaikan dataset apa yang diperlukan?  | Chat terabaikan        | Bagian 7 (Analisis Kesalahan) dan bagian 9 |
 | 3   | Apakah produk yang disebut di pesan sudah tercakup di daftar produk?                                  | Chatbot cek stok/harga | [Notebook Colab](https://colab.research.google.com/drive/1J9_QmdL4OCjBbZYe-H_RXiq-kUIGftn6)                           |
 
-**Dijawab dengan data transaksi dummy (belum dikerjakan):**
+**Dijawab dengan data transaksi dummy (notebook analisis):**
 
-| No  | Pertanyaan                                                                                    | Masalah yang dituju |
-| --- | --------------------------------------------------------------------------------------------- | ------------------- |
-| 4   | Produk apa yang paling sering muncul di nota, dan berapa rata-rata item serta nilai per nota? | Nota manual lambat  |
-| 5   | Produk mana yang berisiko habis lebih dulu berdasarkan laju penjualan dan stok?               | Stok tidak sinkron  |
+| No  | Pertanyaan                                                                                    | Masalah yang dituju | Dijawab di                                                            |
+| --- | --------------------------------------------------------------------------------------------- | ------------------- | --------------------------------------------------------------------- |
+| 4   | Produk apa yang paling sering muncul di nota, dan berapa rata-rata item serta nilai per nota? | Nota manual lambat  | Bagian 10 dan [Notebook Colab](https://colab.research.google.com/drive/1oim21LQzslL2DCcX1A52QzQcu8TUIr1s?usp=sharing)              |
+| 5   | Produk mana yang berisiko habis lebih dulu berdasarkan laju penjualan dan stok?               | Stok tidak sinkron  | Bagian 10 dan [Notebook Colab](https://colab.research.google.com/drive/1oim21LQzslL2DCcX1A52QzQcu8TUIr1s?usp=sharing)              |
 
 Karena data penjualan riil tidak tersedia, pertanyaan 4-5 dijawab dengan data transaksi dummy berlabel sebagai demonstrasi metode. Nilai utamanya adalah notebook dan aturan yang dapat dipakai ulang pada data riil toko, bukan angka temuannya. Pertanyaan 5 memakai `stock_movements_dummy.csv`.
 
@@ -56,6 +55,7 @@ Karena data penjualan riil tidak tersedia, pertanyaan 4-5 dijawab dengan data tr
 | `evaluasi_intent.py`               | Script Python standalone (tanpa dependensi eksternal) | Validasi kualitas dataset (`TC-12`) dan komparasi 2 baseline model (`TC-09`)                          |
 | `generate_transaksi_dummy.py`      | Script Python standalone (tanpa dependensi eksternal) | Pembuat lima tabel dataset transaksi dummy (termasuk pergerakan stok) beserta pengecekan aturan skema |
 | `notebooks/analisis_intent_produk.ipynb` | Notebook Google Colab | Dokumentasi pembuatan dataset intent, analisis pertanyaan bisnis 1-3, dan rekomendasi |
+| `notebooks/analisis_transaksi_dummy.ipynb` | Notebook Google Colab | Wrangling (assessing dan cleaning), analisis pertanyaan bisnis 4-5, validasi, dan rekomendasi bersyarat |
 
 ---
 
@@ -332,8 +332,55 @@ Keputusan tim: memilih Konfigurasi A sebagai baseline. Nilai kedua konfigurasi s
 1. **Keterbatasan Data Dummy:** Seluruh kalimat intent ditulis secara sintetis dari sumber internal, sehingga ragam bahasa percakapan, slang Bontang, dan variasi singkatan lokal masih terbatas.
 2. **Tidak Ada Data Penjualan Riil:** Dataset transaksi (bagian 3) adalah dummy. Pola di dalamnya hasil rancangan dan perlu divalidasi dengan data toko sebelum dipakai untuk keputusan bisnis.
 3. **Rekomendasi Pekerjaan Selanjutnya:**
-   - Membuat notebook analisis (pemuat data, assessing, cleaning, analisis pertanyaan 4-5, validasi hitung ulang, temuan bersyarat) yang dapat dijalankan ulang dengan data riil.
-   - Mencocokkan format dataset transaksi dengan contoh file ekspor riwayat nota dari tim FS.
-   - Pertanyaan 3 sudah dicek di notebook, gula merah dan tepung terigu disebut di pesan tetapi tidak ada di daftar produk, dan satuan kg, liter, serta butir belum ada. Tindak lanjutnya menambah aturan konversi satuan dan balasan "produk tidak tersedia".
-   - Menambah variasi kata negatif dan teks di luar cakupan (_out-of-scope_) pada kelas `lainnya` untuk menaikkan precision kelas `cek_stok`.
-   - Menambah confusion matrix dan stratified k-fold, serta menyimpan hasil split sebagai `train.csv` dan `test.csv`.
+   - Menjalankan ulang notebook analisis (`notebooks/analisis_transaksi_dummy.ipynb`) pada ekspor riwayat nota asli dari tim FS, lalu memperbarui hasilnya.
+   - Mengganti ambang risiko stok (7 hari) dan jadwal restock dengan kebiasaan toko yang sebenarnya setelah dikonfirmasi pemilik.
+     
+---
+
+## 10. Hasil Analisis Transaksi (Pertanyaan Bisnis 4 dan 5)
+
+> Analisis memakai **data dummy** (bagian 3.1). Hasilnya adalah demonstrasi metode, bukan temuan tentang Toko Indo Telur.
+
+**Notebook:** `notebooks/analisis_transaksi_dummy.ipynb` (Google Colab, Python dengan pandas). Notebook membaca lima CSV transaksi langsung dari repository dan dapat dijalankan ulang dari atas ke bawah. Untuk memakai data riil, ganti sumber data pada sel pemuat dengan ekspor riwayat nota dari sistem.
+
+**Tahapan:** gathering, assessing, cleaning, analisis, dan validasi. Assessing memeriksa nilai kosong, duplikat, konsistensi hitungan, kunci antar tabel, dan aturan stok. Hasilnya bersih: tidak ada duplikat atau nilai tidak valid, dan nilai kosong yang ada sah menurut skema. Nota berstatus `draft` (4 nota, 6 item) tidak dihitung sebagai penjualan karena belum memotong stok, sehingga analisis memakai 146 nota (494 item).
+
+### 10.1 Pertanyaan 4: produk dan nota
+
+| Ukuran                       | Hasil                                                                                              |
+| ---------------------------- | -------------------------------------------------------------------------------------------------- |
+| Produk paling sering di nota | Minyak Goreng Sunco 2 Liter (41 nota, 28,1%), Naraya Soya (29), Beras Ayam Jantan 10 kg (25)       |
+| Produk bernilai terbesar     | Apollo Pandan (Rp84,4 juta, 11,8%), Coffeemix, Minyak Goreng Sunco                                 |
+| Item per nota                | Rata-rata 3,4 (median 3, rentang 1-8)                                                              |
+| Nilai per nota               | Rata-rata Rp4.898.062, median Rp3.955.000 (rentang Rp53.000 sampai Rp21.785.500)                   |
+
+Produk yang sering muncul belum tentu bernilai besar (Naraya Soya: 19,9% nota tetapi 3,3% nilai). Jumlah tidak dijumlahkan lintas satuan, sehingga perbandingan memakai jumlah nota dan nilai rupiah. Rata-rata item per nota 3,4 dihitung pada 146 nota non-draft, sedangkan 3,3 pada bagian 3.1 dihitung pada seluruh 150 nota.
+
+### 10.2 Pertanyaan 5: risiko stok habis
+
+Laju harian = total terjual / 15 hari. Hari cukup = stok akhir / laju harian. Ambang risiko tinggi adalah kurang dari 7 hari (asumsi, sesuai interval restock pada data dummy).
+
+| Status               | Jumlah produk |
+| -------------------- | :-----------: |
+| Tinggi (< 7 hari)    |      33       |
+| Sedang (7-14 hari)   |       6       |
+| Aman (>= 14 hari)    |       5       |
+| Tanpa penjualan      |       1       |
+
+Paling rawan: Naraya Soya (cukup 0,5 hari), Indomie Soto Lamongan (1,5), dan Orange Water (1,7). Hasil ini **bukan temuan tentang toko**: stok dan restock disimulasikan seperlunya untuk menutup kebutuhan satu interval, sehingga stok akhir periode rendah untuk hampir semua produk. Nilai analisis ada pada rumus dan ambangnya.
+
+### 10.3 Validasi
+
+Lima nota sampel (id 1, 25, 60, 100, 140) dihitung ulang manual baris per baris dan cocok dengan `total_amount` serta notebook. Total terjual per produk dari item nota sama dengan dari pergerakan stok (selisih 0, 44 produk), dan total penjualan dari item sama dengan dari total nota non-draft (Rp715.117.000). Validasi ini memeriksa ketepatan perhitungan dan konsistensi antar tabel, bukan keterwakilan data terhadap toko.
+
+### 10.4 Rekomendasi bersyarat
+
+Berlaku bila pola serupa terlihat pada data riil toko:
+
+1. Layar nota: dukung pemilihan beberapa barang dengan cepat dan tampilkan produk yang sering muncul lebih dulu, karena nota biasa memuat sekitar 3 jenis barang.
+2. Chatbot: prioritaskan pengenalan nama dan ejaan variasi untuk produk yang paling sering muncul di nota.
+3. Peringatan stok menipis: pakai rumus hari cukup dengan ambang yang disesuaikan interval restock toko.
+
+### 10.5 Keterbatasan
+
+Seluruh data dummy. Periode hanya 15 hari, sehingga pola musiman dan jam ramai tidak dianalisis. Stok disimulasikan tanpa kejadian stok habis. Hasil perlu divalidasi dengan data riil toko sebelum dipakai untuk keputusan bisnis.
