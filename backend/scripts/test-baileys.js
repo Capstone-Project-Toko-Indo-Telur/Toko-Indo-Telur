@@ -57,6 +57,12 @@ try {
     { location: "cco", reason: "401" });
   assert.deepEqual(disconnectDiagnostic({ data: { location: "secret", reason: "secret" } }),
     { location: "unknown", reason: "unknown" });
+  assert.deepEqual(disconnectDiagnostic({ data: { tag: "conflict", attrs: { type: "device_removed", jid: "private" } } }),
+    { reason: "device_removed", location: "unknown" });
+  assert.deepEqual(disconnectDiagnostic({ data: { tag: "conflict", attrs: { type: "replaced" } } }),
+    { reason: "replaced", location: "unknown" });
+  assert.deepEqual(disconnectDiagnostic({ data: { tag: "private", attrs: { type: "secret" } } }),
+    { reason: "unknown", location: "unknown" });
   const volume = await mkdtemp(path.join(os.tmpdir(), "baileys-volume-test-"));
   try {
     for (const name of ["creds.json", "creds.json.bak", "creds.json.tmp", "session-key.json", "keep.txt"]) {

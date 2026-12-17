@@ -87,7 +87,10 @@ export async function clearSessionFiles(sessionDir) {
 export function disconnectDiagnostic(error) {
   // Never serialize error.message/data wholesale: they can contain auth material.
   const data = error?.data?.attrs ?? error?.data ?? {};
-  const reason = ["conflict", "replaced", "device_removed", "logged_out", "401"].includes(data.reason) ? data.reason : "unknown";
+  // stream:error stores the reason in a child node's tag / attrs.type.
+  // CB:failure instead supplies a flat attrs object with reason / location.
+  const reasons = ["conflict", "replaced", "device_removed", "logged_out", "401"];
+  const reason = [data.type, data.reason, error?.data?.tag].find(value => reasons.includes(value)) ?? "unknown";
   const location = ["cco", "cln", "frc", "na"].includes(data.location) ? data.location : "unknown";
   return { reason, location };
 }
