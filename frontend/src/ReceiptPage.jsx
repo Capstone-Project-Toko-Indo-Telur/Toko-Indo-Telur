@@ -1,6 +1,7 @@
 import RecoveryEmail from './RecoveryEmail.jsx'
 import ReceiptPayment from './ReceiptPayment.jsx'
 import BluetoothPrint from './BluetoothPrint.jsx'
+import { createReceiptPdf } from './receiptPdf.js'
 import { Capacitor, registerPlugin } from '@capacitor/core'
 import { Fragment, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -2038,6 +2039,8 @@ function receiptText(receipt, lines, { storeName, storeAddress }) {
 }
 
 function ReceiptDetail({ receipt, items, profile, back, updateStatus, busy, notify, recordPayment, offline }) {
+  const [sharing, setSharing] = useState(false)
+  const sharingRef = useRef(false)
   const lines = receipt.lines ?? items.flatMap((item) => {
     const quantity = readQuantity(receipt.quantities, itemKey(item))
     return quantity ? [{ name: item.name, unit: item.unit, quantity }] : []
@@ -2065,29 +2068,42 @@ function ReceiptDetail({ receipt, items, profile, back, updateStatus, busy, noti
   }
 
   async function shareReceipt() {
-    if (navigator.share) {
-      try {
-        await navigator.share({ title: 'Nota ' + receipt.number, text })
-        notify('success', 'Nota berhasil dibagikan.')
-        return
-      } catch (error) {
-        if (error.name === 'AbortError') return
-      }
-    }
+    if (sharingRef.current) return
+    sharingRef.current = true
+    setSharing(true)
     try {
-      await navigator.clipboard.writeText(text)
-      notify('success', 'Teks nota disalin.')
-    } catch {
-      try {
-        await downloadFile(receipt.number + '.txt', new Blob([text], { type: 'text/plain;charset=utf-8' }))
-        notify('success', 'Teks nota siap diunduh.')
-      } catch {
-        notify('error', 'Nota gagal dibagikan.')
+      const name = 'Nota-' + String(receipt.number).replace(/[^a-zA-Z0-9_-]/g, '-') + '.pdf'
+      const blob = createReceiptPdf(slip, receipt.number)
+      if (Capacitor.isNativePlatform()) {
+        const content = await new Promise((resolve, reject) => {
+          const reader = new FileReader()
+          reader.onload = () => resolve(reader.result.split(',')[1])
+          reader.onerror = () => reject(reader.error)
+          reader.readAsDataURL(blob)
+        })
+        await device.sharePdf({ name, content })
+        return
       }
+      const file = new File([blob], name, { type: 'application/pdf' })
+      if (navigator.canShare?.({ files: [file] })) {
+        try {
+          await navigator.share({ title: 'Nota ' + receipt.number, files: [file] })
+          return
+        } catch (error) {
+          if (error.name === 'AbortError') return
+        }
+      }
+      await downloadFile(name, blob)
+      notify('success', 'PDF nota siap diunduh.')
+    } catch (error) {
+      if (error.code !== 'CANCELLED') notify('error', 'PDF nota gagal dibagikan.', error.message)
+    } finally {
+      sharingRef.current = false
+      setSharing(false)
     }
   }
 
-  const shareButton = <button className="nota-wide-button" onClick={shareReceipt}><Icon name="share" /> Bagikan</button>
+  const shareButton = <button className="nota-wide-button" disabled={sharing} aria-busy={sharing} onClick={shareReceipt}><ActionIcon name="share" loading={sharing} /> {sharing ? 'Menyiapkan PDF…' : 'Bagikan PDF'}</button>
   return (
     <div className="nota-detail-layout">
       <div className="nota-detail-content">

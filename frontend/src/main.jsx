@@ -6,6 +6,7 @@ import './index.css'
 import App from './App.jsx'
 import ReceiptPage from './ReceiptPage.jsx'
 import AuthGate from './AuthGate.jsx'
+import ApkUpdater from './ApkUpdater.jsx'
 
 const path = window.location.pathname.replace(/\/$/, '')
 const isProductsPage = path === '' || path === '/produk'
@@ -20,6 +21,7 @@ if (isReceiptPage && import.meta.env.PROD && !Capacitor.isNativePlatform() && 's
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
+    <ApkUpdater />
     <AuthGate>
       {(session) => isReceiptPage ? <ReceiptPage initialView={isProductsPage ? 'products' : 'new'} {...session} /> : <App />}
     </AuthGate>

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Capacitor } from '@capacitor/core'
 
 const profileKey = 'indo-telur-dashboard-profile-v1'
 const profileFields = [
@@ -133,6 +134,7 @@ export function ProfileDialog({ profile, save, close }) {
             </label>
           ))}
           {error && <p className="nota-backup-error" role="alert">{error}</p>}
+          {Capacitor.isNativePlatform() && <button type="button" onClick={() => window.dispatchEvent(new Event('kasir:check-update'))}>Periksa pembaruan aplikasi</button>}
         </div>
         <footer>
           <button type="button" onClick={() => dialog.current.close()}>Batal</button>

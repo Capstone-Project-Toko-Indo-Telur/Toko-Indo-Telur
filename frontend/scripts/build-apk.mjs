@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, writeFileSync, readFileSync, statSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { isIPv4 } from 'node:net'
 import { networkInterfaces } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -53,3 +54,19 @@ const apk = resolve(frontend, '../dist/Kasir-Indo-Telur-' + (online ? 'online' :
 mkdirSync(dirname(apk), { recursive: true })
 copyFileSync(join(android, 'app/build/outputs/apk', variant, 'app-' + variant + '.apk'), apk)
 console.log('APK siap: ' + apk)
+const gradle = readFileSync(join(android, 'app/build.gradle'), 'utf8')
+const versionCode = Number(gradle.match(/versionCode\s+(\d+)/)?.[1])
+const versionName = gradle.match(/versionName\s+"([\d.]+)"/)?.[1]
+if (!versionCode || !versionName) throw new Error('Versi APK tidak ditemukan di build.gradle.')
+const channel = online ? 'online' : 'lokal'
+const tag = 'apk-v' + versionName
+const manifest = {
+  versionCode, versionName,
+  packageId: 'id.indotelur.kasir.' + channel,
+  url: 'https://github.com/Naufal-oboy/Toko-Indo-Telur/releases/download/' + tag + '/Kasir-Indo-Telur-' + channel + '.apk',
+  size: statSync(apk).size,
+  sha256: createHash('sha256').update(readFileSync(apk)).digest('hex'),
+}
+const metadata = join(dirname(apk), 'update-' + channel + '.json')
+writeFileSync(metadata, JSON.stringify(manifest, null, 2) + '\n')
+console.log('Metadata pembaruan: ' + metadata + ' (GitHub Release tag: ' + tag + ')')
