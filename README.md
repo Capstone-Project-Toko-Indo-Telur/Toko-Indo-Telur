@@ -4,6 +4,8 @@
 
 [Panduan APK kasir Android untuk Wi-Fi lokal dan penggunaan offline](./docs/apk-lokal.md)
 
+**WhatsApp QA:** [360dialog Sandbox](./docs/360dialog-sandbox.md) mendukung QA lokal atau [Railway Staging dengan Hugging Face](./docs/360dialog-sandbox.md#railway-staging) untuk satu identitas uji. Outbound nonaktif secara default. Default aplikasi tetap Meta; Baileys dan HMAC Meta tetap tersedia. Jangan arahkan tunnel langsung ke backend.
+
 Sistem Nota Digital & Chatbot Toko Indo Telur adalah aplikasi kasir berbasis web dan layanan AI untuk membantu usaha grosir sembako Toko Indo Telur di Kota Bontang membuat nota lebih cepat, mengelola produk dan pelanggan, mencatat pergerakan stok, serta memberikan respons awal terhadap pesan pelanggan via simulator chatbot.
 
 **Dokumentasi:** [Product Requirements Document (PRD)](./PRD.md) · [Autentikasi & Email Pemulihan](./docs/auth-email.md) · [Database Schema](./docs/database-schema.md) · [Chatbot Integration](./docs/chatbot-integration.md) · [AI Testing Log & Demo Checklist](./docs/testing-log-ai.md) · [AI Service README](./ai-service/README.md) · [Data Science README](./data-science/README.md)

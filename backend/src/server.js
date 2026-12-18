@@ -8,6 +8,8 @@ import { pool } from "./config/database.js";
 import productRoutes from "./routes/products.routes.js";
 import dashboardRoutes from "./routes/dashboard.routes.js";
 import chatbotRoutes from "./routes/chatbot.routes.js";
+import { authorizeSandbox, receiveSandbox } from "./controllers/360dialog.controller.js";
+import { d360Log, sandboxRoute } from "./services/360dialog.service.js";
 import authRoutes from "./routes/auth.routes.js";
 import { requireAuth } from "./auth.js";
 import { createRateLimiter } from "./middleware/rate-limit.middleware.js";
@@ -99,6 +101,14 @@ app.use("/api/auth", express.json(), authRoutes);
 app.use("/api/dashboard", requireAuth);
 app.use("/api/dashboard/restore", restoreRateLimiter, express.json({ limit: "10mb" }));
 app.use("/api/dashboard", express.json(), dashboardRoutes);
+// Sandbox needs a tighter limit before the shared parser. Meta retains its raw HMAC body.
+app.post(sandboxRoute, createRateLimiter({ max: 60, windowMs: 60000 }),
+  authorizeSandbox, express.json({ limit: "64kb", inflate: false }), receiveSandbox,
+  (error, _req, res, _next) => {
+    const status = [400, 413, 415].includes(error.status) ? error.status : 500;
+    d360Log("d360.webhook_rejected", res.locals.correlation, { http_status: status });
+    res.sendStatus(status);
+  });
 app.use(express.json({ verify: captureWebhookRawBody }));
 app.use(express.urlencoded({ extended: false, verify: captureWebhookRawBody }));
 // GET stays public: the AI chatbot reads the catalog server-to-server. Writes need a signed-in user.
@@ -114,9 +124,12 @@ app.get("/api/health", (req, res) => {
     message: "Toko Indo Telur API berjalan",
     data: {
       whatsapp_provider: waConfig.provider,
+      ...waConfig.diagnostics,
       whatsapp_connected: waConfig.provider === "baileys"
         ? baileys.connected
-        : waConfig.outboundConfigured,
+        : waConfig.provider === "360dialog"
+          ? waConfig.diagnostics.whatsapp_credentials_valid === true && waConfig.outboundConfigured
+          : waConfig.outboundConfigured,
     },
   });
 });

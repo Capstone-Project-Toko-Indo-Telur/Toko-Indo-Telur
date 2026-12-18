@@ -125,6 +125,10 @@ function startMockAiServer() {
     if (req.method === "POST" && req.url === "/ai/chatbot/respond") {
       mockAiRespondCalls += 1;
       const msg = String(body.message || "").toLowerCase();
+      if (msg === "__empty_reply__") {
+        res.end(JSON.stringify({ success: true, data: { reply: " " } }));
+        return;
+      }
 
       if (msg.includes("__timeout_test__")) {
         await new Promise((resolve) => setTimeout(resolve, 250));
@@ -370,6 +374,7 @@ if (!useLiveAi) {
     process.env.AI_SERVICE_URL || "https://winsencoded-toko-indo-telur-ai.hf.space";
 }
 
+process.env.WHATSAPP_PROVIDER = "meta";
 process.env.WHATSAPP_VERIFY_TOKEN = testVerifyToken;
 process.env.WHATSAPP_APP_SECRET = testAppSecret;
 process.env.WHATSAPP_ACCESS_TOKEN = "";
@@ -406,6 +411,7 @@ if (schemaCreated) {
     "007_webhook_processing_recovery.sql",
     "011_chatbot_settings.sql",
     "015_baileys_provider.sql",
+    "016_360dialog_sandbox.sql",
   ]) {
     await pool.query(
       await readFile(new URL("../src/database/migrations/" + filename, import.meta.url), "utf8"),
@@ -1352,6 +1358,8 @@ try {
   if (schemaCreated && !useLiveAi) {
     const { testBaileysMessages } = await import("./test-baileys-messages.js");
     await testBaileysMessages(pool);
+    const { testSandbox } = await import("./test-360dialog.js");
+    await testSandbox({ pool, request, adminRequest });
   }
   console.log("ALL CHATBOT BACKEND INTEGRATION TESTS PASSED!");
 } finally {

@@ -79,6 +79,7 @@ export async function getChatbotHealth(req, res) {
         ai_service_http_status: aiHealth.status,
         ai_service_api_key_configured: aiConfig.apiKeyConfigured,
         whatsapp_provider: waConfig.provider,
+        ...waConfig.diagnostics,
         whatsapp_verify_token_configured: waConfig.verifyTokenConfigured,
         whatsapp_app_secret_configured: waConfig.appSecretConfigured,
         whatsapp_outbound_configured: waConfig.provider === "baileys"
@@ -99,6 +100,7 @@ export async function getChatbotHealth(req, res) {
         ai_service_error: error.code || "AI_UNREACHABLE",
         ai_service_api_key_configured: aiConfig.apiKeyConfigured,
         whatsapp_provider: waConfig.provider,
+        ...waConfig.diagnostics,
         whatsapp_verify_token_configured: waConfig.verifyTokenConfigured,
         whatsapp_app_secret_configured: waConfig.appSecretConfigured,
         whatsapp_outbound_configured: waConfig.provider === "baileys"
