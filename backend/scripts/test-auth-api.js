@@ -177,6 +177,11 @@ try {
   await settle();
   assert.equal((await reset(firstCode)).status,400);
   assert.equal((await post("reset",{email,code:sentOtp.code,newPassword:"pendek"})).status,400);
+  const checkOtp = code => post("reset/verify", {email, code});
+  assert.equal((await checkOtp(firstCode)).status,400);
+  assert.equal((await pool.query("SELECT attempts FROM password_reset_codes WHERE used_at IS NULL")).rows[0].attempts,2,"wrong verify guesses count toward the 5-try limit");
+  assert.equal((await checkOtp(sentOtp.code)).status,200);
+  assert.equal((await checkOtp(sentOtp.code)).status,200,"verify checks the code without using it up");
   const concurrent = await Promise.all([reset(sentOtp.code),reset(sentOtp.code)]);
   assert.deepEqual(concurrent.map(r => r.status).sort(),[200,400]);
   assert.equal((await reset(sentOtp.code)).status,400);
