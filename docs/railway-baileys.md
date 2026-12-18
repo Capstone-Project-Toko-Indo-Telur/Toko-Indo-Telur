@@ -18,7 +18,7 @@ Audit lokal 18 Desember 2026. **NO-GO** hingga bukti staging dan konfigurasi akt
 | TRUST_PROXY_HOPS | Sesuaikan jumlah proxy tepercaya; 1 hanya jika satu hop |
 | WHATSAPP_PROVIDER | baileys |
 | WHATSAPP_SESSION_DIR | /app/.whatsapp-session, tepat di root mount |
-| WHATSAPP_PAIRING, WHATSAPP_PAIRING_PHONE | false, kosong. Output pairing dinonaktifkan di production dan Railway meskipun flag true |
+| WHATSAPP_PAIRING, WHATSAPP_PAIRING_PHONE | true dan nomor internasional saat pairing awal. Setelah terhubung, false dan kosong. Default production tetap false |
 | WHATSAPP_RECEIVE_ENABLED | false selama validasi; true hanya saat aktivasi disetujui |
 | WHATSAPP_BAILEYS_MAX_MSG_AGE_SEC, WHATSAPP_BAILEYS_MAX_REPLIES_PER_MIN | Default 300 dan 10 |
 | PGHOST, PGPORT, PGDATABASE, PGUSER, PGPASSWORD | Koneksi sesuai environment, bukan DATABASE_URL saja |
@@ -31,7 +31,7 @@ Audit lokal 18 Desember 2026. **NO-GO** hingga bukti staging dan konfigurasi akt
 - [ ] Cocokkan revision, Dockerfile root, CMD, versi Node aktual dan jumlah proses. Satu replica dan satu pemilik sesi; cek juga worker, service lain, deployment lama dan lokal. Jangan menjalankan salinan sesi yang sama bersamaan.
 - [ ] Pastikan volume backend terpasang di /app/.whatsapp-session, terlihat pada field mount point /proc/self/mountinfo. Pastikan UID/GID efektif bisa traverse, baca, buat, tulis dan rename di direktori tersebut. USER node tidak menjamin akses ke mount. Jangan menaikkan privilege sebagai jalan pintas.
 - [ ] Di staging terisolasi dengan auth tiruan dan mock socket, uji tulis .tmp, rotasi .bak, rename, pembacaan ulang dan restart container dengan volume yang sama. Verifikasi isi tiruan, bukan sekadar keberadaan file. Jangan menguji tulis pada sesi produksi.
-- [ ] Verifikasi sesi yang sudah disediakan sah dan lengkap melalui indikator saja. Volume kosong atau identitas/account tidak lengkap menghentikan client; tidak ada bootstrap pairing dari log. Jangan menyalin, menghapus, atau membuat sesi baru tanpa persetujuan.
+- [ ] Verifikasi sesi yang sudah disediakan sah dan lengkap melalui indikator saja. Volume kosong atau identitas/account tidak lengkap menghentikan client bila pairing dimatikan. WHATSAPP_PAIRING=true mengizinkan pairing awal melalui log service. Jangan menyalin, menghapus, atau membuat sesi baru tanpa persetujuan.
 - [ ] Periksa [health check](https://docs.railway.com/deployments/healthchecks), timeout migrasi, restart policy dan batas retry aktual, riwayat deploy, exit code, memori/OOM serta waktu antara SIGTERM dan penghentian paksa. Izinkan shutdown selesai. Jangan jadikan 401 pemicu restart proses.
 - [ ] Konfirmasi rollback kompatibel dengan migrasi dan format sesi. Minta persetujuan sebelum perubahan apa pun.
 
@@ -47,3 +47,11 @@ Urutkan time per boot, pid dan socket. Boot UUID berubah saat modul dimuat ulang
 ## Rollback setelah persetujuan
 
 Hentikan aktivasi bila mount gagal, penulisan gagal, terjadi konflik, 401, atau restart berulang. Simpan bukti tersanitasi. Hentikan pemilik socket lama sebelum menjalankan pengganti. Pilih image sehat yang kompatibel dan tidak menghapus sesi pada 401; bila tidak ada, biarkan integrasi nonaktif. Pertahankan volume dan konfigurasi tervalidasi. Jangan rollback database atau restore auth otomatis. Verifikasi HTTP, status client dan tidak adanya retry tak diinginkan.
+
+## Pairing awal lewat kode di Railway
+
+Gunakan WHATSAPP_PROVIDER=baileys, WHATSAPP_PAIRING=true, WHATSAPP_PAIRING_PHONE berisi nomor internasional tanpa + atau spasi, dan WHATSAPP_RECEIVE_ENABLED=false. WHATSAPP_SESSION_DIR harus menunjuk ke mount Volume yang dapat ditulis.
+
+Salin kode dari log service. Di WhatsApp atau WhatsApp Business, buka Perangkat tertaut > Tautkan perangkat > Tautkan dengan nomor telepon. Setelah terhubung, ubah WHATSAPP_PAIRING=false, kosongkan WHATSAPP_PAIRING_PHONE, dan aktifkan WHATSAPP_RECEIVE_ENABLED=true. Batasi akses log yang memuat kode pairing.
+
+Log startup sekarang berupa JSON dengan service=baileys. Jika hanya log Server berjalan yang muncul, periksa WHATSAPP_PROVIDER pada service yang menjalankan backend dan tampilkan log lanjutan tanpa filter.

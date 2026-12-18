@@ -75,14 +75,17 @@ try {
     process.env.WHATSAPP_SESSION_DIR = volume;
     process.env.WHATSAPP_PAIRING = "true";
     process.env.NODE_ENV = "production";
+    assert.equal(getBaileysRuntimeConfig().pairingEnabled, true);
+    delete process.env.WHATSAPP_PAIRING;
     assert.equal(getBaileysRuntimeConfig().pairingEnabled, false);
+    process.env.WHATSAPP_PAIRING = "true";
     process.env.NODE_ENV = "test";
     const previousService = process.env.RAILWAY_SERVICE_ID;
     const previousMount = process.env.RAILWAY_VOLUME_MOUNT_PATH;
     try {
       process.env.RAILWAY_SERVICE_ID = "fixture";
       delete process.env.RAILWAY_VOLUME_MOUNT_PATH;
-      assert.equal(getBaileysRuntimeConfig().pairingEnabled, false);
+      assert.equal(getBaileysRuntimeConfig().pairingEnabled, true);
       for (const mount of ["", path.join(volume, "wrong"), volume]) {
         process.env.RAILWAY_VOLUME_MOUNT_PATH = mount;
         await startBaileysClient({ readMounts: async () => "1 0 0:1 / / rw - overlay overlay rw",
@@ -92,9 +95,20 @@ try {
         resetBaileysRuntimeForTest();
       }
       const readMounts = async () => "2 1 0:2 / " + volume.replaceAll(" ", "\\040") + " rw - ext4 fixture rw";
+      process.env.WHATSAPP_PAIRING = "false";
       await startBaileysClient({ readMounts, createSocket: () => assert.fail("empty volume") });
       assert.equal(getBaileysConnectionStatus().last_error, "session_incomplete");
       assert.deepEqual(await readdir(volume), []);
+      resetBaileysRuntimeForTest();
+      process.env.WHATSAPP_PAIRING = "true";
+      let created = false;
+      await startBaileysClient({ readMounts, loadAuth: async () => ({
+        state: { creds: {}, keys: {} }, saveCreds: async () => {},
+      }), createSocket: () => {
+        created = true;
+        return { ev: { on() {}, removeAllListeners() {} }, end() {} };
+      } });
+      assert.equal(created, true, "explicit pairing permits a new Railway session");
       resetBaileysRuntimeForTest();
       await startBaileysClient({ readMounts, loadAuth: async () => { throw new Error("private-token"); } });
       assert.equal(getBaileysConnectionStatus().last_error, "session_read_failed");

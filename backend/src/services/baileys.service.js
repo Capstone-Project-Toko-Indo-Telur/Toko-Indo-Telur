@@ -108,9 +108,10 @@ export function getBaileysRuntimeConfig() {
   const pairingRaw = (process.env.WHATSAPP_PAIRING || "").trim().toLowerCase();
   const railway = Boolean(process.env.RAILWAY_SERVICE_ID || process.env.RAILWAY_ENVIRONMENT_ID ||
     process.env.RAILWAY_DEPLOYMENT_ID || process.env.RAILWAY_VOLUME_MOUNT_PATH);
-  // Pairing output is only suitable for a private local terminal.
-  const pairingEnabled = !isProd && !railway &&
-    (!pairingRaw || ["true", "1", "yes", "on"].includes(pairingRaw));
+  // Production pairing requires an explicit opt-in by the operator.
+  const pairingEnabled = pairingRaw
+    ? ["true", "1", "yes", "on"].includes(pairingRaw)
+    : !isProd && !railway;
 
   const receiveRaw = (process.env.WHATSAPP_RECEIVE_ENABLED || "").trim().toLowerCase();
   const receiveEnabled = receiveRaw
@@ -557,7 +558,7 @@ export async function startBaileysClient(adapters = {}) {
     }
     if (runtime.shuttingDown) return null;
     const { state, saveCreds } = auth;
-    if (config.railway && (!state.creds.me || !state.creds.account)) {
+    if (config.railway && !config.pairingEnabled && (!state.creds.me || !state.creds.account)) {
       runtime.status = "stopped";
       runtime.lastError = "session_incomplete";
       trace("auth.incomplete", socketId);
