@@ -8,13 +8,13 @@ Sistem Nota Digital & Chatbot Toko Indo Telur adalah aplikasi kasir berbasis web
 
 **Dokumentasi:** [Product Requirements Document (PRD)](./PRD.md) · [Autentikasi & Email Pemulihan](./docs/auth-email.md) · [Database Schema](./docs/database-schema.md) · [Chatbot Integration](./docs/chatbot-integration.md) · [AI Testing Log & Demo Checklist](./docs/testing-log-ai.md) · [AI Service README](./ai-service/README.md) · [Data Science README](./data-science/README.md)
 
-> **Catatan Status & Batasan Verifikasi:**
-> - Proyek ini adalah implementasi MVP untuk demonstrasi dan validasi, **belum untuk lingkungan produksi**. **AI Service** sudah dideploy publik di Hugging Face Spaces (`https://winsencoded-toko-indo-telur-ai.hf.space`), sedangkan **Frontend & Backend Express masih berjalan lokal dan belum memiliki URL deployment publik**.
-> - **Offline:** Versi build menyimpan halaman di Service Worker serta katalog dan pelanggan terakhir di IndexedDB. Nota yang dibuat saat offline disimpan ke antrean persisten browser (`localStorage`), otomatis mencoba sinkronisasi untuk antrean `pending` saat koneksi kembali (dengan lock single-flight dan penghapusan per-nota setelah dikonfirmasi server), atau dapat dikirim ulang manual lewat menu Sinkron. Catatan: `syncQueuedReceipts` mempertahankan item `pending` saat HTTP `401`, namun pada penyimpanan nota baru saat browser masih online (`ReceiptPage.jsx`), HTTP `401` akibat sesi kedaluwarsa masih dapat menghapus antrean nota baru tersebut — perlu perbaikan lanjutan serta uji E2E browser HP Android pada jaringan putus-nyambung.
+> **Catatan Status & Batasan Verifikasi (18 Desember 2026):**
+> - Proyek merupakan MVP capstone untuk demonstrasi dan validasi. Website dan backend telah dideploy ke Railway menurut operator: https://toko-indo-telur-production.up.railway.app/ (lihat [panduan APK](docs/apk-lokal.md)). AI Service tersedia di https://winsencoded-toko-indo-telur-ai.hf.space. Deployment bukan bukti kesiapan produksi; smoke test URL tidak diulang pada pembaruan ini.
+> - **Offline:** Service Worker, katalog/pelanggan di IndexedDB, dan antrean nota persisten (`localStorage`) mendukung auto-sync/manual sync dan single-flight lock. HTTP `401` pada simpan nota baru maupun sync mempertahankan antrean hingga login kembali. APK Android dapat bekerja offline setelah login online dengan masa izin offline 7 hari. Operator mengonfirmasi tiga nota offline, restart aplikasi, reconnect, tanpa duplikasi dan stok konsisten.
 > - **Integrasi AI:** Menggunakan **Google Gemini API** (`gemini-3.5-flash-lite`) dengan *factuality guard* dan *fallback* aturan sederhana berbasis kata kunci.
-> - **WhatsApp:** Backend Express (`/api/chatbot/webhook`) menyediakan gateway webhook **Meta WhatsApp Cloud API** (`X-Hub-Signature-256`) dengan pengiriman outbound Meta Graph API dan outbox persisten PostgreSQL (`webhook_deliveries`). Lease pemrosesan AI dan pengiriman mencegah record `processing` tertinggal selamanya; stale AI menunggu redelivery Meta untuk diproses ulang, sedangkan outbound stale menjadi `unknown` tanpa pengiriman otomatis. Seluruh alur teruji terhadap mock Meta Graph API dan AI Service publik, namun **pengiriman pesan WhatsApp live ke nomor uji nyata belum dijalankan**.
+> - **WhatsApp:** Gateway Meta WhatsApp Cloud API dan Baileys tersedia, dengan outbox PostgreSQL, lease pemrosesan, dan status `unknown` untuk timeout outbound ambigu. **Bot sudah bisa menerima dan membalas pesan** di lokal serta sempat membalas di Railway menurut operator. Kendala yang tersisa adalah stabilitas Railway (`401 device_removed` setelah terhubung); pemicunya belum diketahui dan investigasi ditunda. Lihat [panduan Railway Baileys](docs/railway-baileys.md).
 > - **Cetak Nota:** Menggunakan fungsi browser `window.print()` dengan layout struk 58 mm (`@media print`); pencetakan pada printer fisik Bluetooth **Iware ZJ-5809** telah diuji coba dan berhasil.
-> - **Berbagi Nota:** Menggunakan **Web Share API (`navigator.share`)** dengan *fallback* salin teks ke *clipboard* atau unduh file teks `.txt`, **bukan ekspor PDF atau gambar**.
+> - **Berbagi Nota:** PDF melalui jsPDF (`receiptPdf.js`), Web Share API/Capacitor, fallback unduh PDF. Ekspor PNG/JPG belum tersedia; uji file PDF aktual di perangkat belum dicatat.
 
 ## Status Implementasi Proyek
 
@@ -22,19 +22,19 @@ Sistem Nota Digital & Chatbot Toko Indo Telur adalah aplikasi kasir berbasis web
 | --- | --- | --- |
 | **Implemented** | API Produk (`/api/products`) | `GET` katalog tetap publik untuk kebutuhan AI; `POST`, `PUT`, dan `DELETE` memerlukan sesi login. CRUD memvalidasi SKU, nama, dan harga non-negatif. |
 | **Implemented** | API Dashboard (`/api/dashboard`) | Semua endpoint memerlukan sesi: snapshot, pelanggan, produk/stok, satuan, nota, pembayaran, pemasukan manual (`POST /income`, `DELETE /income/:id`), serta backup/restore. Snapshot juga memuat `incomeEntries`. |
-| **Implemented** | Database & Migration PostgreSQL | Migration `001`–`013`: skema inti, dashboard, pembayaran, webhook/outbox, satuan produk, recovery webhook, akun/sesi, OTP reset password/verifikasi email, settings chatbot, RLS, serta pemasukan manual. Constraint stok, trigger audit movement, dan idempotensi receipt tersedia. |
-| **Implemented** | Frontend Dashboard Kasir | Antarmuka React 19 + Vite: pembuatan nota 3-langkah, riwayat/CSV, produk, pelanggan, backup/restore, akun, pemulihan password, dan catatan pemasukan. Pencatatan pembayaran manual Tunai/Transfer tersedia pada detail nota diantar dan memakai endpoint payment. |
+| **Implemented** | Database & Migration PostgreSQL | Migration `001`–`014`: skema inti, dashboard, pembayaran (Tunai/Transfer/QRIS), webhook/outbox, satuan produk, recovery webhook, akun/sesi, OTP reset password/verifikasi email, settings chatbot, RLS, serta pemasukan manual. Constraint stok, trigger audit movement, dan idempotensi receipt tersedia. |
+| **Implemented** | Frontend Dashboard Kasir | Antarmuka React 19 + Vite: pembuatan nota 3-langkah, riwayat/CSV, produk, pelanggan, backup/restore, akun, pemulihan password, dan catatan pemasukan. Pencatatan pembayaran manual Tunai/Transfer/QRIS tersedia pada detail nota diantar dan memakai endpoint payment. |
 | **Implemented** | Ekspor riwayat nota dan pemasukan | Mengunduh seluruh hasil filter sebagai laporan Excel berformat atau CSV. Nama file memuat tanggal ekspor. |
 | **Implemented** | AI Intent Classification & Product Matcher | Layanan FastAPI (publik di `https://winsencoded-toko-indo-telur-ai.hf.space`): klasifikasi 5 kelas intent (`sapaan`, `format_pesanan`, `cek_stok`, `cek_harga`, `lainnya`) dengan model `tfidf_linear_svc` hasil retraining dataset handoff Data Science (`Accuracy 0.9583`, `Macro-F1 0.9599` pada 48 sampel uji terdeduplikasi; data dummy sintetis, bukan performa produksi), pencocokan produk toleran typo via RapidFuzz, dan saran balasan Gemini dengan *factuality guard*. |
-| **Partially Implemented** | Integrasi Chatbot Backend & Webhook WhatsApp (`/api/chatbot/*`) | Express terhubung ke AI Service publik, membaca katalog aktif PostgreSQL secara *read-only* (`BR-08`), memvalidasi signature Meta (`X-Hub-Signature-256`), melacak status pengiriman (`pending`, `processing`, `sent`, `failed`, `unknown`) di PostgreSQL `webhook_deliveries`, mendukung retry menggunakan balasan tersimpan tanpa memanggil ulang AI, serta menyediakan outbound Meta Graph API. Endpoint administrasi memakai `CHATBOT_ADMIN_API_KEY`; webhook Meta tetap publik dengan validasi khususnya; simulator nonaktif secara default dan ditolak di production. |
-| **Implemented** | Nota Offline & Sinkronisasi | Setelah dibuka online, versi build dapat dibuka ulang untuk membuat nota dengan katalog dan pelanggan terakhir. Antrean `pending` tersinkron otomatis saat koneksi kembali (single-flight lock), atau lewat menu Sinkron untuk mencoba ulang / meninjau nota `failed`. |
-| **Partially Implemented** | Berbagi Nota Digital | Berbagi teks nota via Web Share API atau clipboard/TXT. Ekspor format PDF atau gambar belum tersedia. |
+| **Partially Implemented** | Integrasi Chatbot Backend & Webhook WhatsApp (`/api/chatbot/*`) | Express terhubung ke AI Service publik, membaca katalog aktif PostgreSQL secara *read-only* (`BR-08`), memvalidasi signature Meta (`X-Hub-Signature-256`), melacak status pengiriman (`pending`, `processing`, `sent`, `failed`, `unknown`) di PostgreSQL `webhook_deliveries`, mendukung retry menggunakan balasan tersimpan tanpa memanggil ulang AI, serta menyediakan outbound Meta Graph API. Endpoint administrasi memakai `CHATBOT_ADMIN_API_KEY`; webhook Meta tetap publik dengan validasi khususnya; simulator nonaktif secara default dan ditolak di production. Provider Baileys berhasil membalas di lokal dan sempat membalas di Railway menurut operator; status parsial hanya karena stabilitas Railway belum selesai. |
+| **Implemented** | Nota Offline & Sinkronisasi | Setelah dibuka online, versi build dapat dibuka ulang untuk membuat nota dengan katalog dan pelanggan terakhir. Antrean `pending` tersinkron otomatis saat koneksi kembali (single-flight lock), atau lewat menu Sinkron untuk mencoba ulang / meninjau nota `failed`. Uji Android tiga nota offline dan sinkron tanpa duplikasi dikonfirmasi operator. |
+| **Implemented** | Berbagi Nota Digital | PDF via jsPDF, Web Share API/Capacitor dan fallback unduh PDF; PNG/JPG belum tersedia. Uji file aktual di perangkat belum dicatat. |
 | **Implemented** | Cetak Struk 58 mm | CSS print layout 58 mm tersedia dan pencetakan langsung ke printer fisik Bluetooth Iware ZJ-5809 telah dicoba serta berhasil. |
 | **Implemented** | Autentikasi & Akun | Login username/password, sesi cookie HttpOnly, password hash `scrypt`, logout, perubahan username/nama/nomor WhatsApp/password, serta akun awal via CLI tersedia. Tidak ada registrasi mandiri atau RBAC. |
-| **Implemented** | Pemulihan Password OTP Email | OTP 6 digit berlaku 10 menit, maksimal 5 verifikasi, cooldown kirim ulang 60 detik, dan batas 5 penerbitan/jam per akun per tujuan, ditambah limiter IP. OTP di-hash dan sekali pakai; reset mengakhiri sesi aktif. Hanya email terverifikasi dapat memulihkan akun; tidak ada fallback terminal. TLS/autentikasi Gmail SMTP PASS; penerimaan OTP dan reset end-to-end di browser belum terkonfirmasi. |
+| **Implemented** | Pemulihan Password OTP Email | OTP 6 digit berlaku 10 menit, maksimal 5 verifikasi, cooldown kirim ulang 60 detik, dan batas 5 penerbitan/jam per akun per tujuan, ditambah limiter IP. OTP di-hash dan sekali pakai; reset mengakhiri sesi aktif. Hanya email terverifikasi dapat memulihkan akun; tidak ada fallback terminal. Brevo HTTPS tersedia untuk Railway dan SMTP untuk lokal. Verifikasi/reset/lepas email melalui Gmail dikonfirmasi operator; delivery Brevo hosting belum diverifikasi ulang. |
 | **Implemented** | Catatan Pemasukan Sederhana | Menampilkan pemasukan receipt yang sudah dibayar dan entri manual, filter bulan/tahun, total/jumlah/rata-rata, ekspor CSV, hapus entri manual, serta backup/restore `incomeEntries`. Ini bukan laporan laba-rugi atau sistem akuntansi lengkap. |
 | Partially Implemented | Analisis Data Science Transaksi | Analisis transaksi dummy dan aturan ranking produk serta pelanggan sudah tersedia dan diterapkan pada aplikasi. Analisis pola transaksi riil UMKM, EDA mendalam, dan rekomendasi bisnis masih menunggu ketersediaan data penjualan riil dari toko. |
-| **Partially Implemented** | Deployment Publik | AI Service FastAPI sudah terdeploy dan terverifikasi publik di Hugging Face Spaces (`https://winsencoded-toko-indo-telur-ai.hf.space`). Frontend React dan Backend Express masih lokal dan belum memiliki URL hosting publik. |
+| **Implemented** | Deployment Publik | Website/backend Railway dilaporkan aktif oleh operator: https://toko-indo-telur-production.up.railway.app/ dan AI Service Hugging Face Spaces: https://winsencoded-toko-indo-telur-ai.hf.space. Smoke test independen belum diulang. |
 
 ## Teknologi yang Digunakan
 
@@ -64,7 +64,7 @@ Sistem Nota Digital & Chatbot Toko Indo Telur adalah aplikasi kasir berbasis web
 │   │   ├── auth.js         # Password scrypt, cookie sesi, dan middleware autentikasi
 │   │   ├── config/         # Konfigurasi pool PostgreSQL
 │   │   ├── controllers/    # Controller produk & chatbot
-│   │   ├── database/       # File migrasi SQL (001 hingga 013)
+│   │   ├── database/       # File migrasi SQL (001 hingga 014)
 │   │   ├── routes/         # Router auth, products, dashboard, dan chatbot
 │   │   ├── services/       # Service chatbot (AI client, read-only catalog, webhook Meta)
 │   │   └── server.js       # Entry point Express backend (port 3000)
@@ -110,7 +110,7 @@ npm.cmd run preview
 
 Buka alamat preview yang ditampilkan Vite, biasanya [http://localhost:4173/nota-baru](http://localhost:4173/nota-baru). Buka halaman sekali selagi online dan tunggu katalog muncul agar halaman dan data toko dapat disimpan. Kemudian putuskan koneksi, muat ulang halaman, dan buat nota. Setelah koneksi kembali, pilih **Sinkron → Sinkronkan sekarang**. Jika stok atau harga berubah, pilih **Tinjau nota** pada baris yang gagal.
 
-Service Worker tersedia pada versi build melalui HTTPS atau localhost. Data offline tersimpan per browser dan per alamat web. Stok dan harga offline adalah salinan terakhir, sedangkan perubahan produk, pelanggan, dan backup tetap memerlukan koneksi ke server.
+Service Worker tersedia pada versi build melalui HTTPS atau localhost. Data offline tersimpan per browser dan per alamat web. Stok dan harga offline adalah salinan terakhir, sedangkan perubahan produk, pelanggan, dan backup tetap memerlukan koneksi ke server. Untuk APK Android, lihat [panduan APK lokal](docs/apk-lokal.md); login online diperlukan sebelum menggunakan izin offline terbatas.
 
 ## Latar belakang
 
@@ -170,10 +170,10 @@ Pilihan di bawah mengikuti Project Plan; komponen yang belum diputuskan **tidak 
 | Gen AI | API model proprietary untuk menyusun saran balasan | Google Gemini API (`gemini-3.5-flash-lite`) dengan *factuality guard* & fallback aturan |
 | REST API AI | **FastAPI** | Diimplementasikan di `ai-service/` dan terdeploy publik di Hugging Face Spaces |
 | Backend aplikasi | Node.js + Express | API produk, pelanggan, nota, pembayaran, backup, sinkronisasi, dan chatbot/webhook tersedia |
-| Database online | PostgreSQL + `pg` untuk produk, stok, transaksi, dan sinkronisasi | Migration `001`–`013` tersedia dan teruji pada database QA |
+| Database online | PostgreSQL + `pg` untuk produk, stok, transaksi, dan sinkronisasi | Migration `001`–`014` tersedia; baseline QA historis sampai 013 |
 | Penyimpanan offline | `localStorage` browser (`indo-telur-receipt-queue-v1`) dan berkas cadangan JSON v2 | Antrean transaksi offline tersedia; offline-first katalog penuh belum diimplementasikan |
-| Deployment | Hosting publik untuk web dan API | AI Service publik di `https://winsencoded-toko-indo-telur-ai.hf.space`; frontend & backend masih lokal |
-| Integrasi chat | WhatsApp nomor uji & simulator | Webhook Express (`/api/chatbot/webhook`) memvalidasi Meta (`X-Hub-Signature-256`), melacak delivery di PostgreSQL, serta mendukung outbound Meta Graph API; live nomor uji belum diuji |
+| Deployment | Hosting publik untuk web dan API | Railway: https://toko-indo-telur-production.up.railway.app/ (dilaporkan operator); AI: https://winsencoded-toko-indo-telur-ai.hf.space |
+| Integrasi chat | WhatsApp dan simulator | Meta webhook dan Baileys tersedia; balasan live berhasil menurut operator, stabilitas Railway belum tuntas |
 | Printer | Iware ZJ-5809, kertas 58 mm | Pencetakan 58 mm via browser telah dicoba dan berhasil pada printer fisik |
 
 ### Rancangan arsitektur
@@ -286,14 +286,24 @@ Untuk mengaktifkan balasan Gemini, isi variabel `GEMINI_API_KEY` di `ai-service/
 
 ### Konfigurasi pemulihan email
 
-Lihat [kontrak API dan panduan Gmail SMTP](docs/auth-email.md). Login tetap memakai username; WhatsApp chatbot tidak berubah.
+Lihat [kontrak API dan panduan email Brevo/SMTP](docs/auth-email.md). Login tetap memakai username; pemulihan email terpisah dari chatbot WhatsApp.
 
 - **Tambah/ganti email:** buka **Akun → Email pemulihan**, masukkan email dan password akun, lalu verifikasi OTP. Email lama tetap aktif sampai verifikasi berhasil.
 - **Lepas email:** pilih **Lepas email pemulihan**, masukkan password akun dan konfirmasi. Email/status verifikasi dikosongkan dan seluruh OTP reset/verifikasi aktif dibatalkan. Akun dan sesi tetap ada, tetapi lupa password tidak tersedia sampai email diverifikasi lagi.
 - **Reset password:** dari halaman masuk, masukkan email terverifikasi, OTP, password baru dan konfirmasinya. Seluruh sesi lama dicabut; masuk kembali dengan username dan password baru.
 
-Konfigurasi server (jangan commit kredensial):
+Konfigurasi Railway backend (jangan commit kredensial):
+
 ```dotenv
+EMAIL_PROVIDER=brevo
+BREVO_API_KEY=
+BREVO_FROM_EMAIL=
+BREVO_FROM_NAME=
+```
+
+Gunakan alamat pengirim yang telah dikonfigurasi di Brevo. Respons penerimaan provider bukan jaminan email sampai inbox. Untuk pengujian lokal menggunakan Gmail SMTP, gunakan konfigurasi berikut:
+```dotenv
+EMAIL_PROVIDER=smtp
 SMTP_HOST=smtp.gmail.com
 SMTP_PORT=465
 SMTP_SECURE=true
@@ -302,7 +312,7 @@ SMTP_PASS=
 SMTP_FROM=
 ```
 
-Gunakan Gmail App Password untuk `SMTP_PASS`, bukan password akun kasir. Isi `SMTP_USER` dan `SMTP_FROM` dengan alamat Gmail pengirim. `SMTP_FROM` harus alamat email saja, bukan nama tampilan atau format `Nama <alamat>`. Restart backend setelah perubahan. Konfigurasi tidak valid menyebabkan pengiriman ditolak tanpa fallback terminal. `NODE_ENV=test` memblokir SMTP nyata; automated test memakai mock sender. Uji manual menggunakan proses nonproduction dengan override database QA dan hanya variabel SMTP yang diperlukan, bukan koneksi database aplikasi utama.
+Gunakan Gmail App Password untuk `SMTP_PASS`, bukan password akun kasir. Isi `SMTP_USER` dan `SMTP_FROM` dengan alamat Gmail pengirim. `SMTP_FROM` harus alamat email saja, bukan nama tampilan atau format `Nama <alamat>`. Restart backend setelah perubahan. Konfigurasi tidak valid menyebabkan pengiriman ditolak tanpa fallback terminal atau antar-provider. `NODE_ENV=test` memblokir pengiriman nyata; automated test memakai mock sender. Uji manual menggunakan proses nonproduction dengan override database QA dan hanya variabel SMTP yang diperlukan, bukan koneksi database aplikasi utama.
 
 Migration 013 mempertahankan akun lama/kolom telepon, menambah email nullable dan indeks unik case-insensitive, menyimpan alamat pending pada tabel verifikasi terpisah dengan RLS, serta membatalkan kode reset kanal lama. Test sebagai owner QA bukan bukti least privilege role production.
 
@@ -324,7 +334,7 @@ Pengujian yang sudah dapat dijalankan dan diverifikasi di repository ini:
    cd backend
    npm.cmd run test:auth
    ```
-   *Menguji skema terisolasi untuk login valid/tidak valid, proteksi dashboard dan operasi tulis produk (sementara `GET /api/products` tetap publik), sesi cookie HttpOnly, kedaluwarsa & logout, perubahan akun, penggantian password, serta pemulihan OTP email dengan sender mock (termasuk normalisasi/duplikat, verifikasi/perubahan/pelepasan email, kegagalan SMTP, batas per akun, kedaluwarsa, serta request/reset/tebakan paralel).*
+   *Menguji skema terisolasi untuk login valid/tidak valid, proteksi dashboard dan operasi tulis produk (sementara `GET /api/products` tetap publik), sesi cookie HttpOnly, kedaluwarsa & logout, perubahan akun, penggantian password, serta pemulihan OTP email dengan sender mock (termasuk normalisasi/duplikat, verifikasi/perubahan/pelepasan email, kegagalan provider email, batas per akun, kedaluwarsa, serta request/reset/tebakan paralel).*
 
 3. **Integration Test Product API (`backend/`):**
    ```powershell
@@ -338,7 +348,7 @@ Pengujian yang sudah dapat dijalankan dan diverifikasi di repository ini:
    cd backend
    npm.cmd run test:dashboard
    ```
-   *Menguji skema terisolasi untuk pembuatan pelanggan, produk dashboard, stok atomik, idempotensi nota draft/ready, sinkronisasi transaksi offline berulang maupun bersamaan (`Promise.all`) tanpa duplikasi stok/transaksi, status delivered, pembayaran cash/transfer, pemasukan manual (`POST /income`, `DELETE /income/:id`), serta backup/restore termasuk `incomeEntries`.*
+   *Menguji skema terisolasi untuk pembuatan pelanggan, produk dashboard, stok atomik, idempotensi nota draft/ready, sinkronisasi transaksi offline berulang maupun bersamaan (`Promise.all`) tanpa duplikasi stok/transaksi, status delivered, pembayaran cash/transfer/QRIS, pemasukan manual (`POST /income`, `DELETE /income/:id`), serta backup/restore termasuk `incomeEntries`.*
 
 5. **Integration Test Chatbot, Delivery Retry & Webhook Security (`backend/`):**
    ```powershell
@@ -371,7 +381,7 @@ Pengujian yang sudah dapat dijalankan dan diverifikasi di repository ini:
 
 ---
 
-### Checkpoint QA terbaru — 13 Desember 2026
+### Checkpoint QA historis — 13 Desember 2026
 
 | Lingkup | Status | Bukti eksekusi |
 |---|---|---|
@@ -385,6 +395,8 @@ Pengujian yang sudah dapat dijalankan dan diverifikasi di repository ini:
 Warning AI terdiri dari 308 InconsistentVersionWarning (estimator 1.9.1 dimuat pada scikit-learn 1.10.0) dan satu StarletteDeprecationWarning. Tidak dilakukan perubahan versi atau retraining. Test menggunakan owner QA tidak membuktikan least privilege runtime production; audit RLS/role tetap Fase 4. Regresi menyeluruh Fase 3 belum dinyatakan selesai.
 
 Ini catatan eksekusi sebelumnya, bukan suite yang dijalankan ulang saat pembaruan dokumentasi.
+
+**Pembaruan 18 Desember 2026:** FR-05/08 uji Android tiga nota offline, restart, reconnect, tanpa duplikasi dan stok konsisten dikonfirmasi operator. FR-15 URL publik dilaporkan aktif melalui Railway; FR-16 PDF tersedia di kode (uji perangkat belum dicatat). FR-19 alur Gmail verifikasi/reset/lepas email dikonfirmasi operator; Brevo HTTP 201 lokal bukan bukti inbox. FR-10/11 bot berhasil membalas, tetapi koneksi Railway terputus `401 device_removed`; stabilitas ditunda. FR-13 demo/feedback UMKM belum terverifikasi. Detail status dan bukti ada di [PRD](PRD.md#51-functional-requirements-fr). Tidak ada suite yang dijalankan ulang atau deployment pada pembaruan dokumentasi.
 
 ## Daftar Endpoint API Aktual
 
@@ -420,7 +432,7 @@ Ini catatan eksekusi sebelumnya, bukan suite yang dijalankan ulang saat pembarua
 | `POST` | `/api/dashboard/receipts` | Sesi | Buat nota baru (status `draft` / `ready`; potong stok jika `ready`) |
 | `PUT` | `/api/dashboard/receipts/:number/draft` | Sesi | Ubah item dan status (`draft` / `ready`) pada nota berstatus `draft`; ditolak `409` jika bukan draft, potong stok sekali saat beralih menjadi `ready` |
 | `PATCH` | `/api/dashboard/receipts/:number/status` | Sesi | Ubah status nota (`ready`, `delivered`) |
-| `PATCH` | `/api/dashboard/receipts/:number/payment` | Sesi | Catat pembayaran `cash` atau `transfer` untuk nota `delivered` yang `unpaid`; retry dengan metode sama mengembalikan pembayaran yang sama tanpa mengubah `paid_at`, sedangkan metode berbeda ditolak. |
+| `PATCH` | `/api/dashboard/receipts/:number/payment` | Sesi | Catat pembayaran `cash`, `transfer`, atau `qris` untuk nota `delivered` yang `unpaid`; retry dengan metode sama mengembalikan pembayaran yang sama tanpa mengubah `paid_at`, sedangkan metode berbeda ditolak. |
 | `POST` | `/api/dashboard/income` | Sesi | Catat pemasukan manual di luar nota |
 | `DELETE` | `/api/dashboard/income/:id` | Sesi | Hapus entri pemasukan manual |
 | `POST` | `/api/dashboard/backup` | Sesi | Unduh cadangan JSON v2 produk, pelanggan, nota, satuan, `incomeEntries`, dan stok terkini |
@@ -531,11 +543,11 @@ Batasan fitur ini adalah total quantity dibandingkan apa adanya walaupun satuan 
 
 ## Roadmap Pengembangan Berikutnya
 
-1. **Pengujian Live WhatsApp:** Melakukan uji live webhook dengan kredensial nomor uji Meta WhatsApp Cloud API (`WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`); `auto_reply_stock_enabled` sudah tersimpan di PostgreSQL melalui migration 011. Endpoint admin sudah memakai `CHATBOT_ADMIN_API_KEY`, sementara webhook Meta tetap publik dengan HMAC.
-2. **Pembayaran manual:** Detail nota diantar menyediakan pencatatan Tunai/Transfer melalui endpoint `PATCH /api/dashboard/receipts/:number/payment`; tidak menggunakan payment gateway.
-3. **Penyempurnaan Mode Offline:** Mengevaluasi pengelolaan perubahan katalog dan pelanggan dari beberapa perangkat. Versi saat ini sudah menyediakan pembuatan nota offline dengan salinan katalog terakhir.
-4. **Analisis Data Transaksi UMKM:** Melakukan analisis eksploratori (EDA) dan evaluasi ulang model bila data transaksi/percakapan riil UMKM yang berizin tersedia.
-5. **Deployment Publik Frontend & Backend:** Menyiapkan hosting publik HTTPS untuk frontend React dan backend Express (AI Service sudah aktif di Hugging Face Spaces) serta mengonfigurasi `AI_SERVICE_API_KEY`, `WHATSAPP_APP_SECRET`, dan CORS ketat.
+1. **Regresi dan bug fixing:** Uji alur utama kasir, stok, sinkronisasi, catatan keuangan dan pencatatan pembayaran manual Tunai/Transfer/QRIS; pertahankan hasil QA terdahulu.
+2. **Smoke test Railway dan PDF:** Verifikasi akses URL publik dari perangkat, login, dan unduh/bagikan PDF nota aktual.
+3. **Demo dan feedback UMKM:** Catat skenario, hasil dan masukan pemilik toko, serta selesaikan dokumentasi penggunaan.
+4. **Analisis Data Transaksi UMKM:** EDA dan evaluasi model jika data riil berizin tersedia; tinjau kompatibilitas runtime AI dengan artefak model.
+5. **Chatbot dan keamanan:** Investigasi stabilitas Railway ditunda (bot sudah dapat membalas); jangan menganggap penyebab `401 device_removed` telah diketahui. Audit keamanan menyeluruh dilakukan pada tahap akhir.
 
 ## Tim
 
@@ -550,13 +562,13 @@ Batasan fitur ini adalah total quantity dibandingkan apa adanya walaupun satuan 
 
 ## Batasan dan catatan penting
 
-- **Belum untuk produksi.** Sistem adalah rencana prototype/MVP capstone yang harus diuji dan dinilai UMKM.
+- **MVP sudah dideploy menurut operator, belum dinyatakan production-ready.** Pengujian akhir dan penilaian UMKM masih diperlukan.
 - Fitur stok otomatis, sinkronisasi, chatbot cek stok/harga, dan ekspor CSV merupakan **perluasan dari use case awal**. Fitur-fitur ini tetap menjadi ruang lingkup rencana tim, tetapi persetujuan formal UMKM/Tim Asah masih perlu dikonfirmasi.
 - Fitur **Catatan keuangan** saat ini hanya berupa pencatatan pemasukan sederhana (nota `paid` + entri manual), belum mencakup pengeluaran, laporan laba-rugi, atau akuntansi lengkap.
-- Pada penyimpanan nota baru saat online (`ReceiptPage.jsx`), respons HTTP `401` (sesi kedaluwarsa) masih dapat menghapus antrean nota baru di browser; perlu perbaikan kode agar konsisten dengan `syncQueuedReceipts`.
-- WhatsApp diuji pada **nomor uji**, bukan nomor pelanggan asli; pesan WhatsApp live belum teruji. OTP pemulihan kini melalui email; penerimaan live belum terkonfirmasi.
+- HTTP `401` pada penyimpanan nota baru kini mempertahankan antrean untuk sinkronisasi setelah login kembali; data master offline/multi-perangkat belum didukung.
+- Chatbot sudah dapat membalas menurut operator; stabilitas koneksi Railway belum selesai. Uji Gmail OTP manual dikonfirmasi, tetapi delivery Brevo di hosting belum diverifikasi ulang.
 - Kasir offline tidak berarti WhatsApp, AI generatif, atau sinkronisasi bisa berjalan tanpa internet.
-- Integrasi printer Bluetooth pada browser Android perlu uji kompatibilitas; jika gagal, rencana cadangannya adalah aplikasi cetak pendamping atau nota gambar/PDF.
+- Integrasi printer Bluetooth pada browser Android perlu uji kompatibilitas perangkat; PDF nota tersedia sebagai alternatif berbagi/unduh.
 - Tidak ada klaim pengurangan waktu kerja atau peningkatan penjualan sebelum hasil uji nyata tersedia.
 - **Lisensi publik belum ditetapkan.** Jangan menganggap repository otomatis berlisensi open source sebelum pemilik repository memilih lisensinya.
 
