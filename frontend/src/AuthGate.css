@@ -237,24 +237,21 @@
 @media (max-width: 760px) {
   .login-card { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
   .login-card::before { display: none; }
-  .login-card .login-brand { grid-column: 1; grid-row: 1; background: var(--login-side); -webkit-mask: var(--login-shape) 0 0 / 100% 100% no-repeat; mask: var(--login-shape) 0 0 / 100% 100% no-repeat; }
+  .login-card .login-brand { grid-column: 1; grid-row: 1; background: var(--login-side); }
   .login-card .login-main { grid-column: 1; grid-row: 2; }
   .login-brand { grid-auto-flow: column; justify-content: start; align-items: center; gap: 16px; }
   .login-egg { --drop: -180%; width: 44px; box-shadow: none; }
   .login-eye { width: 72px; }
+  /* The lid line keeps its pixel width (non-scaling-stroke), so it is set to scale with the small eye here. */
+  .login-lashline > path { stroke-width: 3.5px; }
   .login-store { text-align: left; font-size: 20px; max-width: none; }
   .login-tagline { display: none; }
   .login-card .login-main { place-items: start center; padding: 32px 20px; }
   .login-brand {
-    --login-shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' preserveAspectRatio='none'%3E%3Cpath d='M0 0H100V70C78 100 34 104 0 84Z'%3E%3Canimate attributeName='d' dur='9s' repeatCount='indefinite' calcMode='spline' keyTimes='0;.5;1' keySplines='.45 0 .55 1;.45 0 .55 1' values='M0 0H100V70C78 100 34 104 0 84Z;M0 0H100V80C74 104 30 96 0 76Z;M0 0H100V70C78 100 34 104 0 84Z'/%3E%3C/path%3E%3C/svg%3E");
-    --login-shape-still: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' preserveAspectRatio='none'%3E%3Cpath d='M0 0H100V70C78 100 34 104 0 84Z'%3E%3C/path%3E%3C/svg%3E");
-    padding: 18px 20px 44px;
+    padding: 18px 20px;
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .login-card .login-brand { -webkit-mask-image: var(--login-shape-still); mask-image: var(--login-shape-still); }
-}
 
 @media (prefers-reduced-motion: reduce) {
   .login-card::before, .login-card .login-brand, .login-egg, .login-form > *, .login-form input:hover, .login-form input:focus, .login-submit::before, .login-otp > span::after { animation: none; }
