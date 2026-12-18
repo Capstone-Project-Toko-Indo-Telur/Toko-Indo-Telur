@@ -1,83 +1,49 @@
-# Rancangan Konfigurasi Railway — WhatsApp Baileys (`Toko Indo Telur`)
+# Railway — backend WhatsApp Baileys
 
-Dokumen ini adalah rancangan konfigurasi deployment Railway untuk provider `WHATSAPP_PROVIDER=baileys` (Tahap 5 — belum dideploy).
+Audit lokal 18 Desember 2026. **NO-GO** hingga bukti staging dan konfigurasi aktual tersedia. Ini panduan persiapan, bukan izin deploy. Lihat [laporan](../point.md).
 
-## 1. Persistent Volume untuk Session
-- Tambahkan **1 Railway Volume** pada service `backend`.
-- **Mount path:** `/app/.whatsapp-session`
-- Pastikan `Dockerfile` tetap berjalan dengan user non-root atau memiliki izin tulis pada mount path (jika Railway mount sebagai root, jalankan `chown` atau gunakan direktori milik user `node` di `/app/.whatsapp-session`).
-- Jangan simpan session di filesystem container ephemeral karena restart/redeploy akan menghapus session dan memaksa scan QR ulang.
+## Terverifikasi dari repositori
 
-## 2. Penyimpanan Auth State
-- Default lokal dan staging tunggal memakai `useMultiFileAuthState` ke `WHATSAPP_SESSION_DIR=/app/.whatsapp-session` di atas Persistent Volume dengan `makeCacheableSignalKeyStore` untuk menekan I/O disk.
-- Untuk skala production jangka panjang (sesuai rekomendasi resmi `WhiskeySockets/Baileys`), ganti adapter auth ke PostgreSQL (`AuthenticationState` + `SignalKeyStore` menggunakan `BufferJSON.replacer`/`BufferJSON.reviver`) apabila membutuhkan ketahanan lebih tinggi terhadap corruption file.
+- Build dari root dengan [Dockerfile](../Dockerfile), bukan dari subfolder backend. [.dockerignore](../.dockerignore) membatasi input; dua folder sesi lokal dan berkas environment tidak ikut image. Node 24 Debian Bookworm slim, npm ci --omit=dev, Baileys 7.2.3, WORKDIR /app/backend, USER node.
+- Biarkan Start Command mengikuti CMD: `sh -c "node scripts/run-migrations.js && exec node src/server.js"`. Migrasi harus berhasil sebelum HTTP listen. Jangan menggantinya dengan npm start tanpa tahap migrasi. Setelah exec, Node menerima SIGTERM/SIGINT langsung.
+- [Service](../backend/src/services/baileys.service.js) menghitung default /app/.whatsapp-session dari lokasi modul. Path relatif dihitung dari /app/backend, bukan dari root repo. Gunakan path absolut.
+- [Server](../backend/src/server.js) membuka HTTP sebelum memulai Baileys. GET /api/health harus memberikan 200 meski whatsapp_connected=false. Pantau GET /api/chatbot/health secara terpisah untuk status WhatsApp. HTTP sehat tidak membuktikan sesi sah.
 
-## 3. Satu Instance Koneksi WhatsApp
-- **Replicas = 1** (wajib). Baileys adalah koneksi stateful WhatsApp Web per device; menjalankan lebih dari 1 replica memicu `DisconnectReason.connectionReplaced` (`440`) dan putus-nyambung terus-menerus.
-- Gunakan `WHATSAPP_PROVIDER=baileys` saja (nonaktifkan/abaikan jalur outbound Meta agar tidak membalas ganda).
+## Target konfigurasi — belum diverifikasi di Railway
 
-## 4. Environment Variables (Production Railway)
-| Variabel | Nilai Production | Keterangan |
-| --- | --- | --- |
-| `NODE_ENV` | `production` | Mode production |
-| `PORT` | *(diset Railway)* | Port HTTP Express |
-| `BIND_HOST` | `0.0.0.0` | Listen untuk proxy Railway |
-| `TRUST_PROXY_HOPS` | `1` | Trust header reverse proxy Railway |
-| `WHATSAPP_PROVIDER` | `baileys` | Provider aktif (`meta` atau `baileys`) |
-| `WHATSAPP_SESSION_DIR` | `/app/.whatsapp-session` | Path ke Railway Persistent Volume |
-| `WHATSAPP_PAIRING` | `false` | Default `false` agar QR tidak tercetak terus di log publik setelah paired |
-| `WHATSAPP_RECEIVE_ENABLED` | `true` | Aktifkan pemrosesan pesan masuk |
-| `WHATSAPP_BAILEYS_MAX_MSG_AGE_SEC` | `300` | Tolak pesan lama / sync riwayat |
-| `WHATSAPP_BAILEYS_MAX_REPLIES_PER_MIN` | `10` | Batas aman anti-spam outbound per menit |
-| `CHATBOT_AUTO_REPLY_STOCK_ENABLED` | `true` | Fallback default jika row `chatbot_settings` belum diubah |
-| `AI_SERVICE_URL` | *(URL AI Service production)* | FastAPI AI Service |
-| `AI_SERVICE_API_KEY` | *(secret)* | Header `X-API-Key` ke AI Service |
-| `CHATBOT_ADMIN_API_KEY` | *(secret >= 16 char)* | Proteksi endpoint admin chatbot |
+| Nama | Target |
+|---|---|
+| NODE_ENV, SERVE_FRONTEND, BIND_HOST | production, true, 0.0.0.0 |
+| PORT | Ikuti port Railway; jangan hardcode di health check |
+| TRUST_PROXY_HOPS | Sesuaikan jumlah proxy tepercaya; 1 hanya jika satu hop |
+| WHATSAPP_PROVIDER | baileys |
+| WHATSAPP_SESSION_DIR | /app/.whatsapp-session, tepat di root mount |
+| WHATSAPP_PAIRING, WHATSAPP_PAIRING_PHONE | false, kosong. Output pairing dinonaktifkan di production dan Railway meskipun flag true |
+| WHATSAPP_RECEIVE_ENABLED | false selama validasi; true hanya saat aktivasi disetujui |
+| WHATSAPP_BAILEYS_MAX_MSG_AGE_SEC, WHATSAPP_BAILEYS_MAX_REPLIES_PER_MIN | Default 300 dan 10 |
+| PGHOST, PGPORT, PGDATABASE, PGUSER, PGPASSWORD | Koneksi sesuai environment, bukan DATABASE_URL saja |
+| AI_SERVICE_URL, AI_SERVICE_API_KEY, CHATBOT_ADMIN_API_KEY, CHATBOT_AUTO_REPLY_STOCK_ENABLED | Pertahankan konfigurasi layanan dan secret per environment |
 
-## 5. Health Check
-- **Path:** `/api/health` (untuk liveness HTTP Railway — mengembalikan `200 OK` meski WhatsApp masih `reconnecting` atau `awaiting_qr` agar container tidak di-kill loop saat proses reconnect/pairing).
-- **Status detail:** `GET /api/chatbot/health` melaporkan `whatsapp_provider`, `whatsapp_outbound_configured`, dan `whatsapp_baileys` (`status`, `connected`, `qr_pending`, `reconnect_attempts`, `last_disconnect_code`) tanpa membocorkan credential atau QR.
+[Railway menyediakan metadata volume](https://docs.railway.com/volumes) saat runtime. Jangan memalsukan RAILWAY_VOLUME_MOUNT_PATH. Identifikasi Railway memakai RAILWAY_SERVICE_ID, RAILWAY_ENVIRONMENT_ID, RAILWAY_DEPLOYMENT_ID atau RAILWAY_VOLUME_MOUNT_PATH. Bila semuanya absen, guard Railway tidak aktif. Pastikan metadata tersedia.
 
-## 6. Reconnect Setelah Restart
-- Pada startup container, `server.js` otomatis memanggil `startBaileysClient()` jika `WHATSAPP_PROVIDER=baileys` dan memulihkan session dari `WHATSAPP_SESSION_DIR`.
-- Putus koneksi non-logout di-handle dengan exponential backoff (`3s -> 6s -> 12s -> 24s -> 48s -> max 60s`), `515 restartRequired` reconnect dalam `1s`.
-- `440 connectionReplaced` menghentikan reconnect otomatis untuk mencegah konflik dengan instance lain.
-- `401 loggedOut` menghentikan reconnect otomatis tanpa menghapus sesi, termasuk saat pairing aktif. Jangan mengulang pairing jika akun dibatasi.
-- `SIGINT`/`SIGTERM` memicu graceful shutdown: membersihkan timer reconnect, menutup socket Baileys, menutup HTTP server, lalu menutup pool PostgreSQL.
+## Checklist sebelum persetujuan
 
-## 7. Pairing code di Railway
+- [ ] Cocokkan revision, Dockerfile root, CMD, versi Node aktual dan jumlah proses. Satu replica dan satu pemilik sesi; cek juga worker, service lain, deployment lama dan lokal. Jangan menjalankan salinan sesi yang sama bersamaan.
+- [ ] Pastikan volume backend terpasang di /app/.whatsapp-session, terlihat pada field mount point /proc/self/mountinfo. Pastikan UID/GID efektif bisa traverse, baca, buat, tulis dan rename di direktori tersebut. USER node tidak menjamin akses ke mount. Jangan menaikkan privilege sebagai jalan pintas.
+- [ ] Di staging terisolasi dengan auth tiruan dan mock socket, uji tulis .tmp, rotasi .bak, rename, pembacaan ulang dan restart container dengan volume yang sama. Verifikasi isi tiruan, bukan sekadar keberadaan file. Jangan menguji tulis pada sesi produksi.
+- [ ] Verifikasi sesi yang sudah disediakan sah dan lengkap melalui indikator saja. Volume kosong atau identitas/account tidak lengkap menghentikan client; tidak ada bootstrap pairing dari log. Jangan menyalin, menghapus, atau membuat sesi baru tanpa persetujuan.
+- [ ] Periksa [health check](https://docs.railway.com/deployments/healthchecks), timeout migrasi, restart policy dan batas retry aktual, riwayat deploy, exit code, memori/OOM serta waktu antara SIGTERM dan penghentian paksa. Izinkan shutdown selesai. Jangan jadikan 401 pemicu restart proses.
+- [ ] Konfirmasi rollback kompatibel dengan migrasi dan format sesi. Minta persetujuan sebelum perubahan apa pun.
 
-Pasang Volume pada service backend dengan mount path /app/.whatsapp-session. WHATSAPP_SESSION_DIR harus menunjuk ke Volume tersebut supaya sesi tetap tersimpan setelah redeploy. Pastikan backend memiliki izin tulis.
+## Membaca log JSON
 
-Untuk pairing awal, atur Variables berikut.
+Urutkan time per boot, pid dan socket. Boot UUID berubah saat modul dimuat ulang; PID dapat berulang antar-container. Socket baru dalam boot sama bukan restart proses. Cocokkan dengan identitas deployment di Railway. Jangan ekspor log pairing lama, payload, nomor atau berkas sesi.
 
-    WHATSAPP_PROVIDER=baileys
-    WHATSAPP_SESSION_DIR=/app/.whatsapp-session
-    WHATSAPP_PAIRING=true
-    WHATSAPP_PAIRING_PHONE=6281234567890
-    WHATSAPP_RECEIVE_ENABLED=false
+- startup → auth.ready berarti state termuat dan save awal berhasil, bukan bukti persistensi antar-container. auth.mount_unverified, auth.incomplete, auth.read_failed atau auth.write_failed: hentikan aktivasi dan periksa storage. HTTP tetap hidup.
+- creds.update → disconnect code=515 → auth.flushed phase=close → reconnect.scheduled delayMs=1000 → socket baru → connection.update open → auth.flushed phase=open. Ini contoh alur, bukan log insiden. Putus sementara lain: 3, 6, 12, 24, 48, maksimum 60 detik.
+- 401 terminal dalam proses; 440 menandakan penggantian koneksi dan menghentikan retry otomatis. Periksa reason, source dan location; unknown bukan bukti penyebab. Jika sesi dicabut atau akun dibatasi, hentikan percobaan.
+- shutdown signal=SIGTERM/SIGINT → auth.flushed phase=shutdown bila writer tersedia. Tidak ada shutdown tidak membuktikan OOM; cocokkan dengan metrik dan event platform.
 
-Ganti nomor contoh dengan nomor akun yang akan ditautkan. Formatnya 7–15 angka internasional tanpa tanda plus, spasi, atau awalan 0. Terapkan perubahan dan buka Deploy Logs service. Salin kode dari satu baris log yang diawali [Baileys] Kode pairing WhatsApp.
+## Rollback setelah persetujuan
 
-Di WhatsApp HP, buka **Perangkat tertaut > Tautkan perangkat > Tautkan dengan nomor telepon**, lalu masukkan kode. Setelah log menunjukkan koneksi berhasil, ubah WHATSAPP_PAIRING=false, kosongkan WHATSAPP_PAIRING_PHONE, dan aktifkan WHATSAPP_RECEIVE_ENABLED=true. Terapkan perubahan. Sesi terdaftar akan tersambung kembali dari Volume tanpa pairing ulang.
-
-Jika nomor kosong, mode pairing tetap menampilkan QR terminal untuk penggunaan lokal. Jika WHATSAPP_PAIRING=false, QR dan kode tidak dicetak atau diminta. Kode hanya tersedia di log service, tanpa endpoint HTTP. Batasi akses log dan jangan membagikan kode maupun file sesi.
-
-Baileys 7.2.3 dalam lockfile menerbitkan event connection.update dengan qr setelah handshake pair-device dari server. Event tersebut memicu permintaan kode. Permintaan yang gagal bisa dicoba lagi pada event berikutnya tanpa request paralel. Setelah permintaan berhasil, socket yang sama tidak meminta ulang. Jika kode kedaluwarsa, restart service saat pairing masih aktif untuk memperoleh kode baru.
-
-## Diagnosis logout setelah redeploy
-
-Pastikan WHATSAPP_SESSION_DIR menunjuk tepat ke mount path Volume service backend. Jika container memakai USER node dan Volume menolak akses, pengaturan Railway RAILWAY_RUN_UID=0 menjalankan container sebagai root agar Volume bisa ditulis.
-
-Log startup menampilkan `auth.ready` dengan identity, account, dan storage_writable tanpa nomor maupun kunci sesi. Setelah pairing sukses, tunggu pesan Terhubung ke WhatsApp. Kredensial tersimpan. Sesudah redeploy, identity=true dan account=true menunjukkan identitas sesi masih terbaca. Jika keduanya false, periksa mount Volume dan path yang dipakai service.
-
-Log `disconnect` menampilkan code serta reason/location yang dikenali. Status 401 berarti sesi ditolak, tetapi kode tersebut sendiri belum membuktikan penyebabnya. Catat log startup dan disconnect untuk diagnosis. Jangan mengulang pairing berkali-kali tanpa memeriksa hasil ini.
-
-Service menunggu penyimpanan kredensial sebelum reconnect dan shutdown. Saat 401, file sesi dipertahankan. Periksa `auth.write_failed`, `auth.flushed`, dan `reconnect.scheduled` berdasarkan `boot` dan `socket`. Nilai `railway_mount_match` hanya membandingkan path, bukan bukti Volume terpasang.
-
-## 8. Alternatif pairing QR lokal
-1. Jangan pernah membuat endpoint HTTP publik untuk QR Code atau file session.
-2. **Opsi A (Direkomendasikan — Pairing Lokal lalu Unggah Session):**
-   - Jalankan pairing di mesin lokal terisolasi (`WHATSAPP_PROVIDER=baileys`, `WHATSAPP_PAIRING=true`, `WHATSAPP_RECEIVE_ENABLED=false`) dengan `WHATSAPP_SESSION_DIR` mengarah ke folder terenkripsi/privat, lalu scan QR dari terminal lokal.
-   - Setelah muncul `[Baileys] Terhubung ke WhatsApp`, hentikan backend lokal dan salin isi folder session ke Railway Volume `/app/.whatsapp-session` (via Railway CLI / SFTP volume mount), pastikan `WHATSAPP_PAIRING=false`.
-3. Untuk Railway, gunakan pairing code pada bagian 7 agar QR multiline tidak terpotong di log.
+Hentikan aktivasi bila mount gagal, penulisan gagal, terjadi konflik, 401, atau restart berulang. Simpan bukti tersanitasi. Hentikan pemilik socket lama sebelum menjalankan pengganti. Pilih image sehat yang kompatibel dan tidak menghapus sesi pada 401; bila tidak ada, biarkan integrasi nonaktif. Pertahankan volume dan konfigurasi tervalidasi. Jangan rollback database atau restore auth otomatis. Verifikasi HTTP, status client dan tidak adanya retry tak diinginkan.

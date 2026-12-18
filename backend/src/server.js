@@ -193,8 +193,8 @@ if (/[\\/]src[\\/]server\.js$/.test(process.argv[1] ?? "")) {
   const httpServer = app.listen(PORT, process.env.BIND_HOST || undefined, () => {
     console.log(`Server berjalan di port ${PORT}`);
     if (getWhatsappConfig().provider === "baileys") {
-      startBaileysClient().catch((err) => {
-        console.error("[Baileys] Gagal memulai client:", err.message);
+      startBaileysClient().catch(() => {
+        console.error("[Baileys] Gagal memulai client.");
       });
     }
   });
@@ -204,10 +204,13 @@ if (/[\\/]src[\\/]server\.js$/.test(process.argv[1] ?? "")) {
     if (shutdownStarted) return;
     shutdownStarted = true;
     console.log(`Menerima ${signal}, menutup server dan koneksi WhatsApp...`);
-    await stopBaileysClient().catch(() => {});
+    await stopBaileysClient(signal).catch(() => {
+      console.error("[Baileys] Penyimpanan sesi saat shutdown gagal.");
+      process.exitCode = 1;
+    });
     await new Promise((resolve) => httpServer.close(resolve));
     await pool.end().catch(() => {});
-    process.exit(0);
+    process.exit(process.exitCode ?? 0);
   };
 
   process.on("SIGINT", () => shutdown("SIGINT"));

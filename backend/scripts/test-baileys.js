@@ -8,6 +8,7 @@ import {
   calculateReconnectDelayMs,
   createCredentialWriter,
   startBaileysClient,
+  stopBaileysClient,
   disconnectDiagnostic,
   createPairingHandler,
   getBaileysRuntimeConfig,
@@ -73,6 +74,37 @@ try {
     process.env.WHATSAPP_PROVIDER = "baileys";
     process.env.WHATSAPP_SESSION_DIR = volume;
     process.env.WHATSAPP_PAIRING = "true";
+    process.env.NODE_ENV = "production";
+    assert.equal(getBaileysRuntimeConfig().pairingEnabled, false);
+    process.env.NODE_ENV = "test";
+    const previousService = process.env.RAILWAY_SERVICE_ID;
+    const previousMount = process.env.RAILWAY_VOLUME_MOUNT_PATH;
+    try {
+      process.env.RAILWAY_SERVICE_ID = "fixture";
+      delete process.env.RAILWAY_VOLUME_MOUNT_PATH;
+      assert.equal(getBaileysRuntimeConfig().pairingEnabled, false);
+      for (const mount of ["", path.join(volume, "wrong"), volume]) {
+        process.env.RAILWAY_VOLUME_MOUNT_PATH = mount;
+        await startBaileysClient({ readMounts: async () => "1 0 0:1 / / rw - overlay overlay rw",
+          loadAuth: () => assert.fail("must not touch storage") });
+        assert.equal(getBaileysConnectionStatus().last_error, "session_mount_unverified");
+        assert.deepEqual(await readdir(volume), []);
+        resetBaileysRuntimeForTest();
+      }
+      const readMounts = async () => "2 1 0:2 / " + volume.replaceAll(" ", "\\040") + " rw - ext4 fixture rw";
+      await startBaileysClient({ readMounts, createSocket: () => assert.fail("empty volume") });
+      assert.equal(getBaileysConnectionStatus().last_error, "session_incomplete");
+      assert.deepEqual(await readdir(volume), []);
+      resetBaileysRuntimeForTest();
+      await startBaileysClient({ readMounts, loadAuth: async () => { throw new Error("private-token"); } });
+      assert.equal(getBaileysConnectionStatus().last_error, "session_read_failed");
+      resetBaileysRuntimeForTest();
+    } finally {
+      if (previousService === undefined) delete process.env.RAILWAY_SERVICE_ID;
+      else process.env.RAILWAY_SERVICE_ID = previousService;
+      if (previousMount === undefined) delete process.env.RAILWAY_VOLUME_MOUNT_PATH;
+      else process.env.RAILWAY_VOLUME_MOUNT_PATH = previousMount;
+    }
     const sockets = [];
     let release;
     const gate = new Promise(resolve => { release = resolve; });
@@ -120,14 +152,25 @@ try {
     await writeFile(path.join(volume, "session-key.json"), "fixture");
     const before = await readdir(volume);
     await close(second, 401);
+    assert.equal(await startBaileysClient(adapters), null);
     await close(first, 515);
     assert.equal(getBaileysConnectionStatus().status, "logged_out");
     assert.equal(getBaileysConnectionStatus().reconnect_attempts, 0);
     assert.deepEqual(await readdir(volume), before);
+    assert.ok(before.includes("creds.json.bak"));
+    assert.ok(!before.includes("creds.json.tmp"));
     assert.equal((await useMultiFileAuthState(volume)).state.creds.me.id, "private-token");
     assert.ok(!logs.join("").includes("private-token"));
     assert.deepEqual(logs.map(line => JSON.parse(line)).filter(row => row.event === "disconnect")
       .map(row => row.code), [515, 401]);
+    resetBaileysRuntimeForTest();
+    const shuttingDown = await startBaileysClient(adapters);
+    shuttingDown.auth.creds.me.name = "fixture-shutdown";
+    shuttingDown.events["creds.update"]();
+    await stopBaileysClient("SIGTERM");
+    assert.equal((await useMultiFileAuthState(volume)).state.creds.me.name, "fixture-shutdown");
+    assert.ok(logs.some(line => JSON.parse(line).signal === "SIGTERM"));
+    assert.equal(JSON.parse(logs.at(-1)).phase, "shutdown");
     resetBaileysRuntimeForTest();
     let failSave = false;
     const blocked = await startBaileysClient({

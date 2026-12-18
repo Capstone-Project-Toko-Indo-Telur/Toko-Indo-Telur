@@ -1,4 +1,6 @@
 import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import makeWASocket, {
   DisconnectReason,
@@ -73,7 +75,7 @@ export function createCredentialWriter(saveCreds, onError) {
   };
 }
 
-const boot = Date.now();
+const boot = randomUUID();
 function trace(event, socket, fields = {}) {
   console.info(JSON.stringify({ service: "baileys", boot, pid: process.pid,
     time: new Date().toISOString(), socket, event, ...fields }));
@@ -104,9 +106,11 @@ export function getBaileysRuntimeConfig() {
 
   const isProd = process.env.NODE_ENV === "production";
   const pairingRaw = (process.env.WHATSAPP_PAIRING || "").trim().toLowerCase();
-  const pairingEnabled = pairingRaw
-    ? ["true", "1", "yes", "on"].includes(pairingRaw)
-    : !isProd;
+  const railway = Boolean(process.env.RAILWAY_SERVICE_ID || process.env.RAILWAY_ENVIRONMENT_ID ||
+    process.env.RAILWAY_DEPLOYMENT_ID || process.env.RAILWAY_VOLUME_MOUNT_PATH);
+  // Pairing output is only suitable for a private local terminal.
+  const pairingEnabled = !isProd && !railway &&
+    (!pairingRaw || ["true", "1", "yes", "on"].includes(pairingRaw));
 
   const receiveRaw = (process.env.WHATSAPP_RECEIVE_ENABLED || "").trim().toLowerCase();
   const receiveEnabled = receiveRaw
@@ -118,6 +122,7 @@ export function getBaileysRuntimeConfig() {
     enabled: wa.provider === "baileys",
     provider: wa.provider,
     sessionDir,
+    railway,
     pairingEnabled,
     pairingPhone,
     pairingPhoneValid: !pairingPhone || /^[1-9][0-9]{6,14}$/.test(pairingPhone),
@@ -317,7 +322,7 @@ export async function sendBaileysTextReply({ to, text, sock = runtime.sock } = {
       outbound_message_id: sentMsg?.key?.id || null,
     };
   } catch (error) {
-    console.error("Baileys sendMessage failed:", error?.message || "send_error");
+    trace("send.failed", runtime.activeSocketId);
     return {
       sent: false,
       status: "pending",
@@ -359,9 +364,9 @@ export async function handleBaileysIncomingMessage(rawMsg, deps = {}) {
       channel: extracted.channel,
       senderId: extracted.senderId,
     });
-  } catch (dbError) {
+  } catch {
     dbAvailable = false;
-    console.warn("Baileys dedup DB unavailable, fallback to in-memory:", dbError.code || dbError.message);
+    trace("dedup.memory_fallback", runtime.activeSocketId);
     const fallbackClaim = claimWebhookMessage(extracted.provider, extracted.messageId);
     claimResult = fallbackClaim.duplicate
       ? { action: "ignore", reason: "duplicate_message", record: null }
@@ -450,7 +455,7 @@ export async function handleBaileysIncomingMessage(rawMsg, deps = {}) {
     } else if (!dbAvailable) {
       releaseWebhookMessage(extracted.provider, extracted.messageId);
     }
-    console.error("Baileys message processing error:", error.message);
+    trace("message.failed", runtime.activeSocketId);
     return { handled: false, reason: "processing_error" };
   }
 }
@@ -496,7 +501,8 @@ function closeActiveSocket() {
     // ignore listener cleanup errors
   }
   try {
-    void Promise.resolve(active.end(undefined)).catch(() => trace('end.failed', runtime.activeSocketId));
+    const id = runtime.activeSocketId;
+    return Promise.resolve(active.end(undefined)).catch(() => trace("end.failed", id));
   } catch {
     // ignore socket close errors
   }
@@ -509,7 +515,7 @@ export async function startBaileysClient(adapters = {}) {
     return null;
   }
 
-  if (runtime.shuttingDown || runtime.starting || runtime.status === "closing" || runtime.sock) {
+  if (runtime.shuttingDown || runtime.starting || ["closing", "logged_out"].includes(runtime.status) || runtime.sock) {
     return runtime.sock;
   }
 
@@ -520,10 +526,43 @@ export async function startBaileysClient(adapters = {}) {
   const socketId = ++runtime.activeSocketId;
 
   try {
+    const mount = process.env.RAILWAY_VOLUME_MOUNT_PATH;
+    const match = mount ? path.resolve(mount) === config.sessionDir : null;
     trace("startup", socketId, { default_dir: config.sessionDir === DEFAULT_SESSION_DIR,
-      railway_mount_match: process.env.RAILWAY_VOLUME_MOUNT_PATH
-        ? path.resolve(process.env.RAILWAY_VOLUME_MOUNT_PATH) === config.sessionDir : null });
-    const { state, saveCreds } = await loadAuth(config.sessionDir);
+      railway_mount_match: match, node: process.version, os: process.platform, arch: process.arch,
+      uid: process.getuid?.() ?? null, pairing: config.pairingEnabled });
+    if (config.railway) {
+      // Metadata alone cannot distinguish a mounted volume from an image directory.
+      const readMounts = adapters.readMounts ?? (() => readFile("/proc/self/mountinfo", "utf8"));
+      const mounts = match ? await readMounts().catch(() => "") : "";
+      const mounted = mounts.split("\n").some(line => {
+        const target = line.split(" ")[4]?.replace(/\\([0-7]{3})/g, (_, octal) => String.fromCharCode(parseInt(octal, 8)));
+        return target === config.sessionDir;
+      });
+      if (!mounted) {
+        runtime.status = "stopped";
+        runtime.lastError = "session_mount_unverified";
+        trace("auth.mount_unverified", socketId);
+        return null;
+      }
+    }
+    let auth;
+    try {
+      auth = await loadAuth(config.sessionDir);
+    } catch (error) {
+      runtime.status = "stopped";
+      runtime.lastError = "session_read_failed";
+      trace("auth.read_failed", socketId, { code: ["EACCES", "EPERM", "EROFS", "EIO"].includes(error?.code) ? error.code : "read_failed" });
+      return null;
+    }
+    if (runtime.shuttingDown) return null;
+    const { state, saveCreds } = auth;
+    if (config.railway && (!state.creds.me || !state.creds.account)) {
+      runtime.status = "stopped";
+      runtime.lastError = "session_incomplete";
+      trace("auth.incomplete", socketId);
+      return null;
+    }
     const writer = createCredentialWriter(saveCreds, error => {
       runtime.lastError = "session_write_failed";
       const code = ["EACCES", "EPERM", "ENOSPC", "EROFS", "EIO"].includes(error?.code) ? error.code : "write_failed";
@@ -598,7 +637,7 @@ export async function startBaileysClient(adapters = {}) {
         runtime.status = "open";
         runtime.connectedAt = new Date().toISOString();
         runtime.lastError = null;
-        console.log("[Baileys] Terhubung ke WhatsApp. Kredensial tersimpan.");
+        trace("auth.flushed", socketId, { phase: "open" });
       }
 
       if (connection === "close") {
@@ -619,7 +658,7 @@ export async function startBaileysClient(adapters = {}) {
         }
         try {
           await writer.flush();
-          trace("auth.flushed", socketId);
+          trace("auth.flushed", socketId, { phase: "close" });
           if (statusCode === DisconnectReason.loggedOut) return;
         } catch {
           if (statusCode !== DisconnectReason.loggedOut) runtime.status = "stopped";
@@ -676,13 +715,16 @@ export async function startBaileysClient(adapters = {}) {
   }
 }
 
-export async function stopBaileysClient() {
-  trace("shutdown", runtime.activeSocketId);
+export async function stopBaileysClient(signal) {
+  trace("shutdown", runtime.activeSocketId, { signal: ["SIGINT", "SIGTERM"].includes(signal) ? signal : null });
   runtime.shuttingDown = true;
   clearReconnectTimer();
   runtime.qrPending = false;
-  closeActiveSocket();
-  await runtime.credentialWriter?.flush();
+  await closeActiveSocket();
+  if (runtime.credentialWriter) {
+    await runtime.credentialWriter.flush();
+    trace("auth.flushed", runtime.activeSocketId, { phase: "shutdown" });
+  }
   runtime.status = "stopped";
 }
 
