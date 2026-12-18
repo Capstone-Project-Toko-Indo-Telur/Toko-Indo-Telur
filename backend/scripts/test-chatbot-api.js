@@ -1349,6 +1349,10 @@ try {
     }
   }
 
+  if (schemaCreated && !useLiveAi) {
+    const { testBaileysMessages } = await import("./test-baileys-messages.js");
+    await testBaileysMessages(pool);
+  }
   console.log("ALL CHATBOT BACKEND INTEGRATION TESTS PASSED!");
 } finally {
   if (originalAiUrl === undefined) delete process.env.AI_SERVICE_URL;

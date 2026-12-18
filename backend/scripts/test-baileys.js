@@ -146,6 +146,15 @@ try {
         error: { output: { statusCode }, data: { reason: "private-token" } } },
     });
     const first = await startBaileysClient(adapters);
+    process.env.WHATSAPP_RECEIVE_ENABLED = "true";
+    const delayed = Promise.withResolvers();
+    const oldReply = handleBaileysIncomingMessage({
+      key: { id: "before-restart", remoteJid: "123456789@lid", fromMe: false },
+      messageTimestamp: Math.floor(Date.now() / 1000), message: { conversation: "stok?" },
+    }, {
+      beginOrInspectWebhookDelivery: async () => ({ action: "process_ai", record: null }),
+      requestChatbotRespond: () => delayed.promise,
+    });
     first.auth.creds.me = { id: "private-token" };
     first.events["creds.update"]();
     await first.events["connection.update"]({ isNewLogin: true });
@@ -163,6 +172,11 @@ try {
     assert.equal(second.auth.creds.me.id, "private-token");
     await second.events["connection.update"]({ connection: "open" });
     assert.equal(getBaileysConnectionStatus().connected, true);
+    let crossed = 0;
+    first.sendMessage = second.sendMessage = async () => { crossed++; };
+    delayed.resolve({ data: { intent: "cek_stok", reply: "fixture" } });
+    assert.equal((await oldReply).deliveryStatus, "pending");
+    assert.equal(crossed, 0, "delayed reply must not cross sockets");
     await writeFile(path.join(volume, "session-key.json"), "fixture");
     const before = await readdir(volume);
     const conflict = { tag: "conflict", attrs: { type: "device_removed", jid: "private-token" } };
