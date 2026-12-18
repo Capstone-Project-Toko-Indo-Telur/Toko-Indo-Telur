@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import { mkdtemp, rm, writeFile, readdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { DisconnectReason, useMultiFileAuthState } from "@whiskeysockets/baileys";
+import { DisconnectReason, getErrorCodeFromStreamError, useMultiFileAuthState } from "@whiskeysockets/baileys";
 import {
   calculateReconnectDelayMs,
   createCredentialWriter,
@@ -151,7 +151,23 @@ try {
     assert.equal(getBaileysConnectionStatus().connected, true);
     await writeFile(path.join(volume, "session-key.json"), "fixture");
     const before = await readdir(volume);
-    await close(second, 401);
+    const conflict = { tag: "conflict", attrs: { type: "device_removed", jid: "private-token" } };
+    const stream = { tag: "stream:error", attrs: { code: "401" }, content: [conflict] };
+    const { statusCode } = getErrorCodeFromStreamError(stream);
+    assert.equal(statusCode, DisconnectReason.loggedOut);
+    assert.equal(getErrorCodeFromStreamError({ ...stream, content: [
+      { tag: "conflict", attrs: { type: "replaced" } },
+    ] }).statusCode, DisconnectReason.connectionReplaced);
+    await second.events["connection.update"]({
+      connection: "close", lastDisconnect: { error: { output: { statusCode }, data: conflict } },
+    });
+    const events = logs.map(line => JSON.parse(line));
+    const opened = events.find(row => row.event === "auth.flushed" && row.phase === "open");
+    const removed = events.find(row => row.event === "disconnect" && row.reason === "device_removed");
+    assert.ok(opened && removed && events.indexOf(opened) < events.indexOf(removed));
+    for (const key of ["boot", "pid", "socket"]) assert.equal(removed[key], opened[key]);
+    assert.equal(removed.code, 401);
+    assert.equal(events.filter(row => row.event === "reconnect.scheduled").length, 1);
     assert.equal(await startBaileysClient(adapters), null);
     await close(first, 515);
     assert.equal(getBaileysConnectionStatus().status, "logged_out");
