@@ -291,7 +291,7 @@ export async function sendBaileysTextReply({ to, text, sock = runtime.sock } = {
     };
   }
 
-  if (!sock || runtime.status !== "open") {
+  if (!sock || sock !== runtime.sock || runtime.status !== "open") {
     return {
       sent: false,
       status: "pending",
@@ -322,14 +322,17 @@ export async function sendBaileysTextReply({ to, text, sock = runtime.sock } = {
       outbound_message_id: sentMsg?.key?.id || null,
     };
   } catch (error) {
-    trace("send.failed", runtime.activeSocketId);
+    // A timeout after sendMessage starts does not establish non-delivery.
+    const ambiguous = error?.output?.statusCode === DisconnectReason.timedOut ||
+      error?.code === "ETIMEDOUT" || error?.name === "TimeoutError";
+    trace("send.failed", runtime.activeSocketId, { ambiguous });
     return {
       sent: false,
-      status: "pending",
-      failure_kind: "temporary",
+      status: ambiguous ? "unknown" : "pending",
+      failure_kind: ambiguous ? "ambiguous_timeout" : "temporary",
       delivery_mode: "baileys",
-      reason: "baileys_send_failed",
-      error_message: "Gagal mengirim balasan lewat Baileys.",
+      reason: ambiguous ? "baileys_send_timeout" : "baileys_send_failed",
+      error_message: ambiguous ? "Status pengiriman Baileys belum diketahui." : "Gagal mengirim balasan lewat Baileys.",
     };
   }
 }
@@ -353,7 +356,9 @@ export async function handleBaileysIncomingMessage(rawMsg, deps = {}) {
   const saveAiFn = deps.saveWebhookAiResult ?? saveWebhookAiResult;
   const failFn = deps.markWebhookProcessingFailed ?? markWebhookProcessingFailed;
   const recordFn = deps.recordWebhookDeliveryAttempt ?? recordWebhookDeliveryAttempt;
-  const sendFn = deps.sendBaileysTextReply ?? sendBaileysTextReply;
+  // An AI response can finish after reconnect. Never send it through a different socket.
+  const origin = deps.sock ?? runtime.sock;
+  const sendFn = deps.sendBaileysTextReply ?? (reply => sendBaileysTextReply({ ...reply, sock: origin }));
 
   let dbAvailable = true;
   let claimResult;
@@ -684,10 +689,15 @@ export async function startBaileysClient(adapters = {}) {
     });
 
     sock.ev.on("messages.upsert", async ({ messages, type }) => {
-      if (runtime.activeSocketId !== socketId) return;
       if (type !== "notify") return;
       for (const msg of messages) {
-        await handleBaileysIncomingMessage(msg);
+        if (runtime.sock !== sock || runtime.activeSocketId !== socketId || runtime.shuttingDown) return;
+        try {
+          await handleBaileysIncomingMessage(msg, { sock });
+        } catch {
+          // A retry may have sent successfully even if recording its outcome failed.
+          trace("message.failed", socketId);
+        }
       }
     });
 
