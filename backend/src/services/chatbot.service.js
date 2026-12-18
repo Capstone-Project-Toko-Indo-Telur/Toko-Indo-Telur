@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { sandboxConfig, sandboxHealth, sendSandboxText } from "./360dialog.service.js";
 import { pool } from "../config/database.js";
 import { isBaileysReady, sendBaileysTextReply } from "./baileys.service.js";
 
@@ -77,7 +78,7 @@ export function getAiServiceConfig() {
 
 export function getWhatsappConfig() {
   const rawProvider = (process.env.WHATSAPP_PROVIDER || "meta").trim().toLowerCase();
-  const provider = rawProvider === "baileys" ? "baileys" : "meta";
+  const provider = ["meta", "baileys", "360dialog"].includes(rawProvider) ? rawProvider : "invalid";
   const verifyToken = (process.env.WHATSAPP_VERIFY_TOKEN || "").trim();
   const appSecret = (process.env.WHATSAPP_APP_SECRET || "").trim();
   const accessToken = (process.env.WHATSAPP_ACCESS_TOKEN || "").trim();
@@ -103,7 +104,9 @@ export function getWhatsappConfig() {
     accessToken,
     phoneNumberId,
     graphApiVersion,
-    outboundConfigured: Boolean(accessToken && phoneNumberId),
+    outboundConfigured: provider === "360dialog" ? sandboxConfig().allowed
+      : provider === "meta" && Boolean(accessToken && phoneNumberId),
+    diagnostics: provider === "360dialog" ? sandboxHealth() : {},
     outboundTimeoutMs,
   };
 }
@@ -308,7 +311,7 @@ export async function fetchActiveProductsReadOnly(dbPool = pool) {
 
 async function fetchJsonWithTimeout(
   url,
-  { method = "GET", headers = {}, body, timeoutMs, serviceLabel = "Layanan AI" },
+  { method = "GET", headers = {}, body, timeoutMs, serviceLabel = "Layanan AI", rejectRedirects = false },
 ) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -324,6 +327,7 @@ async function fetchJsonWithTimeout(
       method,
       headers,
       body: serializedBody,
+      redirect: rejectRedirects ? "error" : "follow",
       signal: controller.signal,
     });
 
@@ -371,6 +375,7 @@ export async function checkAiServiceHealth() {
   const config = getAiServiceConfig();
   return fetchJsonWithTimeout(`${config.baseUrl}/ai/health`, {
     method: "GET",
+    rejectRedirects: getWhatsappConfig().provider === "360dialog",
     headers: buildAiHeaders(config.apiKey, false),
     timeoutMs: config.timeoutMs,
   });
@@ -394,6 +399,7 @@ export function buildBackendEmergencyFallbackReply() {
 }
 
 export async function requestChatbotRespond({
+  rejectRedirects = false,
   message,
   senderId = null,
   channel = "simulator",
@@ -447,6 +453,7 @@ export async function requestChatbotRespond({
         method: "POST",
         headers: buildAiHeaders(config.apiKey, true),
         body: aiPayload,
+        rejectRedirects,
         timeoutMs: config.timeoutMs,
       },
     );
@@ -495,7 +502,7 @@ export async function requestChatbotRespond({
       },
     };
   } catch (error) {
-    console.error("AI service call failed:", error.code || error.message);
+    console.error("AI service call failed:", error.code === "AI_TIMEOUT" ? "AI_TIMEOUT" : "AI_UNREACHABLE");
     return {
       status: 200,
       degraded: true,
@@ -609,7 +616,7 @@ export async function sendMetaWhatsappTextReply({
   graphBaseUrl,
 }) {
   const wa = getWhatsappConfig();
-  if (!wa.outboundConfigured) {
+  if (wa.provider !== "meta" || !wa.outboundConfigured) {
     return {
       sent: false,
       status: "pending",
@@ -683,6 +690,7 @@ export async function sendMetaWhatsappTextReply({
 
 export async function dispatchWhatsappReply({ provider, to, text }) {
   const activeProvider = getWhatsappConfig().provider;
+  if (provider === "360dialog") return sendSandboxText({ to, text });
   if (provider === "meta_whatsapp") {
     if (activeProvider !== "meta") {
       return {
@@ -709,6 +717,7 @@ export async function dispatchWhatsappReply({ provider, to, text }) {
 
 export function isProviderOutboundConfigured(provider) {
   const wa = getWhatsappConfig();
+  if (provider === "360dialog") return wa.provider === "360dialog" && wa.outboundConfigured;
   if (provider === "meta_whatsapp") {
     return wa.provider === "meta" && wa.outboundConfigured;
   }
@@ -743,6 +752,10 @@ export function sanitizeWebhookDeliveryRecord(row) {
     delivery_status: row.delivery_status,
     failure_kind: row.failure_kind,
     outbound_message_id: row.outbound_message_id,
+    ...(row.provider === "360dialog" && {
+      provider_status: row.provider_status ?? null,
+      provider_status_at: row.provider_status_at ?? null,
+    }),
     attempt_count: Number(row.attempt_count ?? 0),
     last_http_status: row.last_http_status,
     last_error_code: row.last_error_code,
@@ -844,6 +857,11 @@ export async function beginOrInspectWebhookDelivery({
       [provider, normalizedId],
     );
     const existing = existingRes.rows[0];
+    // Sandbox replay must never spend another request, even after failure.
+    if (provider === "360dialog" && existing.processing_status !== "processing") {
+      await client.query("COMMIT");
+      return { action: "ignore", reason: "duplicate_message", record: existing };
+    }
 
     if (existing.processing_status === "processing") {
       const reclaimed = await client.query(
@@ -1150,12 +1168,15 @@ export async function recordWebhookDeliveryAttempt({
   return rows[0] || null;
 }
 
+const deliveryView = `SELECT d.*, r.provider_status, r.provider_status_at
+  FROM webhook_deliveries d LEFT JOIN d360_receipts r
+  ON d.provider = '360dialog' AND d.outbound_message_id = r.message_id`;
+
 export async function listWebhookDeliveries({ status, limit = 50, dbPool = pool } = {}) {
   const safeLimit = Math.min(Math.max(Number(limit) || 50, 1), 200);
   if (status) {
     const { rows } = await dbPool.query(
-      `SELECT *
-       FROM webhook_deliveries
+      `${deliveryView}
        WHERE delivery_status = $1
        ORDER BY updated_at DESC, id DESC
        LIMIT $2`,
@@ -1165,8 +1186,7 @@ export async function listWebhookDeliveries({ status, limit = 50, dbPool = pool 
   }
 
   const { rows } = await dbPool.query(
-    `SELECT *
-     FROM webhook_deliveries
+    `${deliveryView}
      ORDER BY updated_at DESC, id DESC
      LIMIT $1`,
     [safeLimit],
@@ -1176,7 +1196,7 @@ export async function listWebhookDeliveries({ status, limit = 50, dbPool = pool 
 
 export async function getWebhookDeliveryById(id, dbPool = pool) {
   const { rows } = await dbPool.query(
-    "SELECT * FROM webhook_deliveries WHERE id = $1",
+    `${deliveryView} WHERE id = $1`,
     [id],
   );
   return rows[0] ? sanitizeWebhookDeliveryRecord(rows[0]) : null;
@@ -1205,6 +1225,10 @@ export async function retryWebhookDeliveryById({
       return { status: 404, error: "Data delivery webhook tidak ditemukan." };
     }
 
+    if (row.provider === "360dialog") {
+      await client.query("COMMIT");
+      return { status: 409, error: "Sandbox tidak mengizinkan pengiriman ulang." };
+    }
     if (row.delivery_status === "sent") {
       await client.query("COMMIT");
       return {

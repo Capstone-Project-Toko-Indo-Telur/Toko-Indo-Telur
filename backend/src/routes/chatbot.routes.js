@@ -17,6 +17,7 @@ import {
   requireChatbotSimulator,
 } from "../middleware/chatbot-security.middleware.js";
 import { createRateLimiter } from "../middleware/rate-limit.middleware.js";
+import { checkSandbox, sandboxConfig } from "../services/360dialog.service.js";
 
 const router = Router();
 export const chatbotRateLimiter = createRateLimiter({
@@ -26,6 +27,10 @@ export const chatbotRateLimiter = createRateLimiter({
 
 router.use(chatbotRateLimiter);
 router.get("/health", getChatbotHealth);
+router.post("/360dialog/check", requireChatbotAdminApiKey, async (_req, res) => {
+  if (!sandboxConfig().configured) return res.sendStatus(404);
+  res.json({ success: true, data: await checkSandbox() });
+});
 router.get("/settings", requireChatbotAdminApiKey, getChatbotSettings);
 router.put("/settings", requireChatbotAdminApiKey, updateChatbotSettings);
 router.post("/predict-intent", requireChatbotAdminApiKey, predictChatbotIntent);
