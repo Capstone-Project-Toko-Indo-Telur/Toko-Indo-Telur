@@ -102,6 +102,7 @@
 | `POST` | `/api/auth/login` | Publik | — | Verifikasi `scrypt` + `timingSafeEqual` + lockout 5x | Aman; cookie `HttpOnly`, `SameSite=Lax`, `Secure` (prod). |
 | `POST` | `/api/auth/logout` | Publik (idempotent) | — | Hapus `token_hash` sesi jika ada | Aman. |
 | `POST` | `/api/auth/forgot` | Publik | — | Respons identik untuk user ada/tidak | Aman dari enumerasi username. |
+| `POST` | `/api/auth/reset/verify` | Publik | — | Cek OTP tanpa memakainya; salah menambah `attempts` (batas 5 sama), limiter reset yang sama | Aman. |
 | `POST` | `/api/auth/reset` | Publik | — | OTP 6 digit `scrypt`, TTL 10m, max 5 attempts (`FOR UPDATE`), cabut semua sesi | Aman. |
 | `GET` | `/api/auth/me` | Terlindungi | `requireAuth` | Mengembalikan data user pemilik sesi (`req.user`) | Aman. |
 | `PUT` | `/api/auth/account` | Terlindungi | `requireAuth` | `WHERE id = $1` menggunakan `req.user.id` | Tidak ada IDOR; user hanya bisa ubah akun sendiri. |

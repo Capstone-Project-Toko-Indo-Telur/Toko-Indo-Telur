@@ -150,7 +150,8 @@ async function deliver(challenge) {
   }
 }
 
-async function consume(client, purpose, userId, email, code) {
+// keep: only check the code (wrong guesses still count), so the next step can consume it.
+async function consume(client, purpose, userId, email, code, keep = false) {
   const table = challengeTable(purpose);
   const params = [userId];
   if (purpose !== "reset") params.push(email);
@@ -159,6 +160,7 @@ async function consume(client, purpose, userId, email, code) {
     ORDER BY id DESC LIMIT 1 FOR UPDATE`, params);
   const matches = await verifyPassword(code, row?.code_hash);
   if (!row) return false;
+  if (matches && keep) return true;
   await client.query(matches ? `UPDATE ${table} SET used_at=now() WHERE id=$1`
     : `UPDATE ${table} SET attempts=attempts+1 WHERE id=$1`, [row.id]);
   return matches;
@@ -175,6 +177,18 @@ router.post("/forgot", forgotRateLimiter, async (req, res) => {
     });
     if (challenge) await deliver(challenge);
   } catch { console.error("Permintaan pemulihan email gagal diproses."); }
+});
+
+router.post("/reset/verify", resetRateLimiter, async (req, res) => {
+  const { code } = req.body ?? {};
+  const email = normalizeEmail(req.body?.email);
+  if (!email || typeof code !== "string" || !/^\d{6}$/.test(code)) return fail(res, 400, invalidCode);
+  const valid = await transaction(async client => {
+    const { rows: [user] } = await client.query("SELECT id FROM users WHERE email=$1 AND email_verified_at IS NOT NULL FOR UPDATE", [email]);
+    return consume(client, "reset", user?.id ?? null, email, code, true);
+  });
+  if (!valid) return fail(res, 400, invalidCode);
+  return res.json({ success: true, data: null });
 });
 
 router.post("/reset", resetRateLimiter, async (req, res) => {

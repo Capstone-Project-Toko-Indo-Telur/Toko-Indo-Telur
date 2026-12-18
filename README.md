@@ -395,6 +395,7 @@ Ini catatan eksekusi sebelumnya, bukan suite yang dijalankan ulang saat pembarua
 | `POST` | `/api/auth/login` | Publik | Login username & password; set cookie sesi `HttpOnly` |
 | `POST` | `/api/auth/logout` | Publik | Menghapus sesi aktif dan membersihkan cookie |
 | `POST` | `/api/auth/forgot` | Publik | Meminta OTP 6 digit ke email terverifikasi; respons generik |
+| `POST` | `/api/auth/reset/verify` | Publik | Cek OTP tanpa memakainya (tebakan salah tetap dihitung) sebelum langkah password baru |
 | `POST` | `/api/auth/reset` | Publik | Verifikasi OTP 6 digit, ganti password, dan akhiri semua sesi aktif |
 | `POST` | `/api/auth/email/request` | Sesi + password saat ini | Kirim kode verifikasi email baru; email lama tetap aktif |
 | `POST` | `/api/auth/email/verify` | Sesi + OTP | Aktifkan email baru dan batalkan OTP reset aktif |

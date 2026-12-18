@@ -50,11 +50,11 @@ function cacheAccount(account) {
   }
 }
 
-function PasswordInput({ name, autoComplete, minLength }) {
+function PasswordInput({ name, autoComplete, minLength, autoFocus }) {
   const [visible, setVisible] = useState(false)
   return (
     <span className="login-password">
-      <input name={name} type={visible ? 'text' : 'password'} autoComplete={autoComplete} minLength={minLength} required />
+      <input name={name} type={visible ? 'text' : 'password'} autoComplete={autoComplete} minLength={minLength} autoFocus={autoFocus} required />
       <button type="button" onClick={() => setVisible(!visible)} aria-pressed={visible}>{visible ? 'Sembunyikan' : 'Tampilkan'}</button>
     </span>
   )
@@ -161,6 +161,9 @@ function LoginPage({ signIn, notice: initialNotice }) {
   const [username, setUsername] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const otp = useRef('') // verified OTP, sent again with the new password
+  const [code, setCode] = useState('')
+  const [verified, setVerified] = useState(false)
   const [notice, setNotice] = useState(() => offlineAuth && !navigator.onLine && logoutPending()
     ? 'Kamu sudah keluar di HP ini. Sesi server akan ditutup saat tersambung kembali.'
     : initialNotice)
@@ -201,6 +204,7 @@ function LoginPage({ signIn, notice: initialNotice }) {
         setTimeout(() => setSide(sideTarget.current), 330)
       } else setSide(nextSide)
     }
+    if (nextMode === 'reset') { setCode(''); setVerified(false) }
     setMode(nextMode)
     setError('')
     setNotice(message)
@@ -256,6 +260,17 @@ function LoginPage({ signIn, notice: initialNotice }) {
     })
   }
 
+  function verifyCode(event) {
+    event.preventDefault()
+    run(async () => {
+      await apiRequest('/api/auth/reset/verify', 'POST', { email, code })
+      otp.current = code
+      setVerified(true)
+      await new Promise(done => setTimeout(done, 900)) // let the boxes morph into the check (AuthGate.css)
+      go('password', 'Kode benar. Buat password baru.')
+    })
+  }
+
   function resetPassword(event) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
@@ -264,7 +279,13 @@ function LoginPage({ signIn, notice: initialNotice }) {
       return
     }
     run(async () => {
-      await apiRequest('/api/auth/reset', 'POST', { email, code: form.get('code'), newPassword: form.get('newPassword') })
+      try {
+        await apiRequest('/api/auth/reset', 'POST', { email, code: otp.current, newPassword: form.get('newPassword') })
+      } catch (failure) {
+        // The code expired or was replaced meanwhile: back to the OTP step, where run shows the message.
+        if (failure.status === 400 && /kode/i.test(failure.message)) go('reset')
+        throw failure
+      }
       // Reset by email doesn't return an account id. Discard stale grants on this installation.
       const cleared = !offlineAuth || await offlineAuth.forget().then(() => true, () => false)
       go('login', cleared ? 'Password diganti. Masuk dengan password baru.'
@@ -325,24 +346,39 @@ function LoginPage({ signIn, notice: initialNotice }) {
           </form>
         )}
         {mode === 'reset' && (
-          <form key="reset" className="login-form login-recover" onSubmit={resetPassword}>
+          <form key="reset" className="login-form login-recover" onSubmit={verifyCode}>
             <h1>Masukkan kode OTP</h1>
             {notice && <p className="login-notice" role="status">{notice}</p>}
             {emailField}
             <label>Kode OTP
-              <input className="login-otp" name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6}
-                placeholder="••••••" title="6 digit angka" required autoFocus />
+              {/* One real input (autofill, paste, screen readers) drawn as six boxes. */}
+              <span className="login-otp" data-ok={verified || undefined}>
+                <input name="code" value={code} onChange={event => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                  inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" title="6 digit angka"
+                  required autoFocus readOnly={verified} />
+                {[0, 1, 2, 3, 4, 5].map(i => <span key={i} aria-hidden="true" data-active={i === code.length || undefined}>{code[i]}</span>)}
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
+              </span>
             </label>
-            <label>Password baru<PasswordInput name="newPassword" autoComplete="new-password" minLength={8} /></label>
-            <label>Ulangi password baru<PasswordInput name="confirmPassword" autoComplete="new-password" minLength={8} /></label>
             {error && <p className="login-error" role="alert">{error}</p>}
-            <button className="login-submit" type="submit" disabled={busy} aria-busy={busy}>{busy ? 'Mengganti…' : 'Ganti password'}</button>
+            <button className="login-submit" type="submit" disabled={busy} aria-busy={busy && !verified}>{verified ? 'Kode benar' : busy ? 'Memeriksa…' : 'Verifikasi kode'}</button>
             <div className="login-actions">
               <button className="login-link" type="button" disabled={busy || resendWait > 0} onClick={() => requestCode()}>
                 {resendWait > 0 ? `Kirim ulang kode dalam ${resendWait} detik` : 'Kirim ulang kode'}
               </button>
               <button className="login-link" type="button" onClick={() => go('login')}>Batal</button>
             </div>
+          </form>
+        )}
+        {mode === 'password' && (
+          <form key="password" className="login-form login-recover" onSubmit={resetPassword}>
+            <h1>Buat password baru</h1>
+            {notice && <p className="login-notice" role="status">{notice}</p>}
+            <label>Password baru<PasswordInput name="newPassword" autoComplete="new-password" minLength={8} autoFocus /></label>
+            <label>Ulangi password baru<PasswordInput name="confirmPassword" autoComplete="new-password" minLength={8} /></label>
+            {error && <p className="login-error" role="alert">{error}</p>}
+            <button className="login-submit" type="submit" disabled={busy} aria-busy={busy}>{busy ? 'Mengganti…' : 'Ganti password'}</button>
+            <button className="login-link" type="button" onClick={() => go('login')}>Batal</button>
           </form>
         )}
       </main>

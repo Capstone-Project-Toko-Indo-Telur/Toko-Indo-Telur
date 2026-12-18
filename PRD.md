@@ -291,6 +291,7 @@ Skema ini adalah baseline implementasi untuk MVP (9 tabel foundational yang dice
 | Login operator | `POST /api/auth/login` | **Implemented** | Publik; memvalidasi username & password, menerapkan batas 5 percobaan gagal/15 menit, lalu mengatur cookie sesi `HttpOnly`. |
 | Logout operator | `POST /api/auth/logout` | **Implemented** | Publik; menghapus hash sesi di `user_sessions` dan membersihkan cookie. |
 | Minta OTP lupa password | `POST /api/auth/forgot` | **Implemented** | Publik; menerima email, memberi respons generik sebelum pencarian akun, lalu mencoba mengirim OTP hanya ke email terverifikasi. |
+| Cek OTP lupa password | `POST /api/auth/reset/verify` | **Implemented** | Publik; memeriksa OTP tanpa menandainya terpakai agar form password baru baru muncul setelah kode benar; tebakan salah ikut batas 5 percobaan. |
 | Reset password via OTP | `POST /api/auth/reset` | **Implemented** | Publik; memverifikasi OTP (maks. 5 percobaan, TTL 10 menit), mengganti password, dan mengakhiri semua sesi aktif. |
 | Minta verifikasi email | `POST /api/auth/email/request` | **Implemented** | Sesi dan password saat ini; kirim OTP ke email baru. |
 | Verifikasi email | `POST /api/auth/email/verify` | **Implemented** | Sesi dan OTP terikat akun/alamat; aktifkan email baru dan batalkan kode reset aktif. |
