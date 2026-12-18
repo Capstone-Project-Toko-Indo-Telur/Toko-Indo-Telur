@@ -33,7 +33,7 @@ Sistem Nota Digital & Chatbot Toko Indo Telur adalah aplikasi kasir berbasis web
 | **Implemented** | Autentikasi & Akun | Login username/password, sesi cookie HttpOnly, password hash `scrypt`, logout, perubahan username/nama/nomor WhatsApp/password, serta akun awal via CLI tersedia. Tidak ada registrasi mandiri atau RBAC. |
 | **Implemented** | Pemulihan Password OTP Email | OTP 6 digit berlaku 10 menit, maksimal 5 verifikasi, cooldown kirim ulang 60 detik, dan batas 5 penerbitan/jam per akun per tujuan, ditambah limiter IP. OTP di-hash dan sekali pakai; reset mengakhiri sesi aktif. Hanya email terverifikasi dapat memulihkan akun; tidak ada fallback terminal. TLS/autentikasi Gmail SMTP PASS; penerimaan OTP dan reset end-to-end di browser belum terkonfirmasi. |
 | **Implemented** | Catatan Pemasukan Sederhana | Menampilkan pemasukan receipt yang sudah dibayar dan entri manual, filter bulan/tahun, total/jumlah/rata-rata, ekspor CSV, hapus entri manual, serta backup/restore `incomeEntries`. Ini bukan laporan laba-rugi atau sistem akuntansi lengkap. |
-| **Planned** | Analisis Data Science Transaksi | Analisis pola transaksi riil UMKM, EDA mendalam, dan rekomendasi bisnis masih direncanakan menunggu data transaksi asli UMKM berizin. |
+| Partially Implemented | Analisis Data Science Transaksi | Analisis transaksi dummy dan aturan ranking produk serta pelanggan sudah tersedia dan diterapkan pada aplikasi. Analisis pola transaksi riil UMKM, EDA mendalam, dan rekomendasi bisnis masih menunggu ketersediaan data penjualan riil dari toko. |
 | **Partially Implemented** | Deployment Publik | AI Service FastAPI sudah terdeploy dan terverifikasi publik di Hugging Face Spaces (`https://winsencoded-toko-indo-telur-ai.hf.space`). Frontend React dan Backend Express masih lokal dan belum memiliki URL hosting publik. |
 
 ## Teknologi yang Digunakan
@@ -201,6 +201,8 @@ Dokumen saat ini:
 - [`README.md`](./README.md) — pengantar proyek, fitur, dan rencana implementasi.
 - [`PRD.md`](./PRD.md) — requirement, alur, aturan bisnis, acceptance criteria, arsitektur, dan pengujian.
 - [`docs/testing-log-ai.md`](./docs/testing-log-ai.md) — tabel hasil pengujian aktual `TC-07` s.d. `TC-10` sesuai format Project Plan serta checklist demo chatbot UMKM (Ibu Nasikah).
+- [data-science/README.md](data-science/README.md) berisi dataset dummy, data dictionary, evaluasi baseline, analisis transaksi dummy, dan validasi aturan ranking.
+- [data-science/algoritma-urutan-produk-pelanggan.md](data-science/algoritma-urutan-produk-pelanggan.md) berisi definisi skor produk dan pelanggan, tie breaker, validasi pada data dummy, dan batasan aturan.
 
 ## Panduan Menjalankan Layanan Lokal
 
@@ -466,6 +468,64 @@ Ini catatan eksekusi sebelumnya, bukan suite yang dijalankan ulang saat pembarua
 2. **Evaluasi Baseline Standalone Data Science (`data-science/evaluasi_intent.py`):**
    - Mengevaluasi **250 baris** `data-science/data/dataset_intent_dummy.csv` (split 80/20 menjadi 200 latih / 50 uji) dengan baseline TF-IDF + Naive Bayes, memperoleh Accuracy **`0.86`** dan Macro-F1 **`0.86`**.
    - **Catatan Perbandingan & Batasan:** Angka AI Service (`0.9583` / `0.9599`) dan baseline Data Science (`0.86`) **tidak boleh dibandingkan langsung** karena prapemrosesan/deduplikasi (238 vs 250 baris), ukuran split uji (48 vs 50 sampel), ekstraksi fitur, dan algoritmanya berbeda. Seluruh evaluasi memakai dataset dummy sintetis tanpa PII dan **bukan klaim performa produksi** maupun kinerja bisnis nyata UMKM.
+
+---
+
+## Urutan Produk dan Pelanggan
+
+Fitur urutan produk dan pelanggan dibuat supaya produk yang paling banyak terjual dan pelanggan yang paling sering membeli tampil lebih dulu dan lebih mudah dicari. Produk diurutkan dari total quantity yang terjual dalam 90 hari terakhir. Pelanggan diurutkan dari jumlah nota dalam rentang yang sama.
+
+Hanya nota berstatus ready dan delivered yang dihitung. Nota draft tidak dihitung karena belum menjadi penjualan. Sisa stok juga tidak dipakai untuk menentukan urutan produk. Produk dan pelanggan yang belum pernah muncul di nota tetap ditampilkan di bawah data yang sudah mempunyai riwayat.
+
+### Tie breaker
+
+Tie breaker dipakai apabila nilai utama dua produk atau dua pelanggan sama. Urutan lengkapnya adalah sebagai berikut.
+
+| Data | Urutan penentu |
+| --- | --- |
+| Produk | Total quantity terjual, jumlah nota, waktu terakhir terjual, nama produk, lalu id produk |
+| Pelanggan | Jumlah nota, waktu terakhir membeli, nama pelanggan, lalu id pelanggan |
+
+Contoh pemeriksaan tie breaker produk adalah sebagai berikut.
+
+| Produk | Total quantity | Jumlah nota | Hasil urutan |
+| --- | ---: | ---: | --- |
+| Produk A | 50 | 1 | Di atas Produk B |
+| Produk B | 43 | 2 | Di bawah Produk A |
+| Produk C | 20 | 4 | Di atas Produk D |
+| Produk D | 20 | 2 | Di bawah Produk C |
+
+Produk A berada di atas Produk B karena total quantity-nya lebih besar walaupun jumlah notanya lebih sedikit. Produk C berada di atas Produk D karena total quantity keduanya sama, tetapi Produk C muncul pada jumlah nota yang lebih banyak. Apabila total quantity dan jumlah nota sama, produk yang terakhir terjual tampil lebih dulu. Apabila waktu terakhir terjual juga sama, urutan dilanjutkan dengan nama produk lalu id produk.
+
+Untuk pelanggan, apabila jumlah notanya sama, pelanggan yang terakhir membeli tampil lebih dulu. Apabila waktu terakhir membeli juga sama, urutan dilanjutkan dengan nama pelanggan lalu id pelanggan. Aturan ini membuat urutan tetap sama setiap kali data yang sama dimuat ulang.
+
+### Penerapan dan pemeriksaan
+
+Query pengurutan dipasang pada snapshot dashboard di backend/src/routes/dashboard.routes.js. Urutan produk yang sama dipakai pada halaman Produk dan stok serta tahap pemilihan barang saat membuat nota baru. Frontend mempertahankan urutan dari backend saat pencarian dan pembagian halaman.
+
+Aturan ranking diperiksa pada dataset transaksi dummy dengan script berikut.
+
+```bash
+python data-science/hitung_ranking.py --data-dir data-science/data
+```
+
+Sintaks file route dashboard diperiksa dengan perintah berikut.
+
+```bash
+node --check backend/src/routes/dashboard.routes.js
+```
+
+Tes dashboard dijalankan dari folder backend.
+
+```bash
+cd backend
+npm run test:dashboard
+cd ..
+```
+
+Fitur ini juga sudah dites manual pada web lokal dengan produk, pelanggan, dan nota uji. Produk yang dipesan 50 dalam satu nota tampil di atas produk yang dipesan 1 dalam empat nota berbeda. Pelanggan dengan dua nota tampil di atas pelanggan yang masing-masing memiliki satu nota.
+
+Batasan fitur ini adalah total quantity dibandingkan apa adanya walaupun satuan produk berbeda. Rentang 90 hari masih berupa pilihan awal dan dapat disesuaikan setelah data penjualan asli terkumpul. Definisi skor dan tie breaker yang divalidasi pada data dummy ada di [dokumen aturan ranking](data-science/algoritma-urutan-produk-pelanggan.md).
 
 ---
 

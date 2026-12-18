@@ -56,7 +56,7 @@ Karena data penjualan riil tidak tersedia, pertanyaan 4-5 dijawab dengan data tr
 | `generate_dataset_dummy.py`      | Script Python standalone (tanpa dependensi eksternal) | Pembuat lima tabel dataset transaksi dummy (termasuk pergerakan stok) beserta pengecekan aturan skema |
 | `notebooks/analisis_intent_produk.ipynb` | Notebook Google Colab | Dokumentasi pembuatan dataset intent, analisis pertanyaan bisnis 1-3, dan rekomendasi |
 | `notebooks/analisis_transaksi_dummy.ipynb` | Notebook Google Colab | Wrangling (assessing dan cleaning), analisis pertanyaan bisnis 4-5, validasi, dan rekomendasi bersyarat |
-| `algoritma-urutan-produk-pelanggan.md` | Dokumen algoritma | Aturan pengurutan produk dari total quantity terjual dan pelanggan dari jumlah nota beserta query yang dipakai |
+| `algoritma-urutan-produk-pelanggan.md` | Dokumen aturan ranking | Definisi skor produk dan pelanggan, tie breaker, validasi pada data dummy, dan batasan aturan |
 | `hitung_ranking.py` | Script Python standalone tanpa dependensi eksternal | Menghitung urutan produk dan pelanggan dari data dummy untuk memeriksa aturan algoritma |
 
 ---
@@ -389,33 +389,27 @@ Seluruh data dummy. Periode hanya 15 hari, sehingga pola musiman dan jam ramai t
 
 ---
 
-## 11. Urutan Produk dan Pelanggan
+## 11. Aturan Ranking Produk dan Pelanggan
 
-Algoritma ini dibuat supaya produk dengan total penjualan terbesar dan pelanggan yang paling sering membeli tampil lebih dulu dan lebih mudah dicari. Produk diurutkan dari total quantity yang terjual dalam 90 hari terakhir. Pelanggan diurutkan dari jumlah nota dalam 90 hari terakhir.
+Aturan ranking dibuat sebagai tindak lanjut analisis transaksi dummy dan kebutuhan pencarian produk serta pelanggan yang lebih cepat. Skor utama produk adalah total quantity yang terjual dalam 90 hari terakhir. Skor utama pelanggan adalah jumlah nota dalam rentang yang sama. Hanya nota berstatus ready dan delivered yang dihitung. Nota draft tidak dihitung dan sisa stok tidak dipakai untuk menentukan urutan produk.
 
-Hanya nota berstatus `ready` dan `delivered` yang dihitung. Nota `draft` tidak dihitung karena belum menjadi penjualan. Stok yang tersisa juga tidak dipakai untuk menentukan urutan produk. Sebagai contoh, produk yang dipesan 50 dalam satu nota tampil di atas produk yang dipesan 1 dalam empat nota berbeda karena total penjualannya lebih besar.
+Apabila total quantity produk sama, tie breaker yang dipakai adalah jumlah nota, waktu terakhir terjual, nama produk, lalu id produk. Apabila jumlah nota pelanggan sama, tie breaker yang dipakai adalah waktu terakhir membeli, nama pelanggan, lalu id pelanggan. Produk dan pelanggan yang belum pernah muncul di nota tetap berada di bawah data yang sudah mempunyai riwayat.
 
-Kalau total quantity produk sama, produk yang muncul di jumlah nota lebih banyak tampil lebih dulu. Kalau masih sama, urutannya ditentukan dari waktu terakhir terjual lalu nama dan id. Untuk pelanggan, kalau jumlah notanya sama, pelanggan yang terakhir membeli tampil lebih dulu lalu urutannya mengikuti nama dan id. Produk dan pelanggan yang belum pernah muncul di nota tetap ditampilkan di bawah.
+Script hitung_ranking.py dipakai untuk memeriksa aturan tersebut pada dataset transaksi dummy. Hasilnya hanya menunjukkan cara kerja aturan dan bukan temuan tentang produk terlaris atau pelanggan tersering di toko asli. Definisi lengkap skor, contoh tie breaker, dan keterbatasannya ada di algoritma-urutan-produk-pelanggan.md.
 
-Query pengurutan dipasang pada snapshot dashboard di `backend/src/routes/dashboard.routes.js`. Frontend tidak diubah karena urutan dari backend dipertahankan saat pencarian dan pembagian halaman. Pemilih produk dan pelanggan saat membuat nota memakai data yang sama sehingga urutan barang pada tahap 2 Nota baru sama dengan urutan pada halaman produk.
-
-Dokumen lengkapnya ada di `algoritma-urutan-produk-pelanggan.md`. Script `hitung_ranking.py` dipakai untuk memeriksa hitungan yang sama pada data dummy. Algoritma ini sudah dites dengan `npm run test:dashboard` dan tes manual di web lokal dengan membuat nota uji.
-
-Batasan algoritma ini adalah total quantity dibandingkan apa adanya walaupun satuan produk berbeda. Riwayat nota yang masih sedikit juga membuat urutannya mudah berubah. Produk baru akan berada di bawah sampai produk tersebut muncul di nota yang selesai. Rentang 90 hari masih berupa pilihan awal dan dapat disesuaikan setelah data penjualan asli terkumpul.
+Penerapan aturan tersebut pada aplikasi dijelaskan pada README utama. Bagian Data Science hanya menetapkan definisi skor, tie breaker, validasi pada data dummy, dan batasan aturan.
 
 ---
 
 ## 12. Panduan Menjalankan Ulang dan Memvalidasi Hasil
 
-Bagian ini merangkum cara memeriksa ulang hasil Data Science dari awal. Semua perintah dijalankan dari folder utama repository kecuali perintah tes dashboard yang dijalankan dari folder backend.
+Bagian ini merangkum cara memeriksa ulang dataset, evaluasi baseline, dan aturan ranking dari data dummy. Semua perintah pada bagian ini dijalankan dari folder utama repository.
 
 ### 12.1 Pemeriksaan yang perlu disiapkan
 
 - Python 3 sudah terpasang
-- Node.js dan npm sudah terpasang untuk tes dashboard
-- PostgreSQL lokal sudah berjalan untuk tes dashboard
-- File `.env` backend sudah dibuat dari contoh yang tersedia dan tidak ikut dipush
-- Dataset dummy di folder `data-science/data` tidak diubah sebelum pemeriksaan
+- Dataset dummy di folder data-science/data tidak diubah sebelum pemeriksaan
+- Perintah dijalankan dari folder utama repository
 
 ### 12.2 Evaluasi dataset intent
 
@@ -469,51 +463,7 @@ Produk A berada di atas Produk B karena total quantity-nya lebih besar walaupun 
 
 Kalau total quantity dan jumlah nota sama, produk yang terakhir terjual tampil lebih dulu. Kalau waktu terakhir terjual juga sama, urutan dilanjutkan dengan nama produk lalu id produk. Aturan ini membuat urutan tetap sama setiap kali data yang sama dimuat ulang.
 
-### 12.5 Tes query dashboard
-
-Periksa sintaks file backend terlebih dahulu.
-
-```bash
-node --check backend/src/routes/dashboard.routes.js
-```
-
-Perintah tersebut tidak menampilkan keluaran apabila sintaks JavaScript tidak bermasalah. Setelah itu jalankan tes dashboard dari folder backend.
-
-```bash
-cd backend
-npm run test:dashboard
-cd ..
-```
-
-Tes dinyatakan lolos apabila baris terakhir diawali kata `OK`. Tes ini memakai skema PostgreSQL terpisah untuk pengujian sehingga data pada database lokal yang dipakai membuka web tidak diganti oleh data tes.
-
-### 12.6 Tes manual pada web lokal
-
-Tes manual dilakukan dengan produk dan pelanggan uji, bukan data pelanggan asli. Urutan pemeriksaan yang dipakai adalah sebagai berikut.
-
-1. Buat beberapa produk uji dengan satuan yang sama.
-2. Buat beberapa pelanggan uji.
-3. Buat nota berstatus siap dengan jumlah barang yang berbeda.
-4. Periksa urutan pada halaman Produk dan stok.
-5. Periksa urutan barang pada tahap 2 Nota baru.
-6. Periksa urutan pada halaman Pelanggan.
-7. Muat ulang halaman dan pastikan urutannya tidak berubah tanpa nota baru.
-
-Pada pengujian lokal, produk yang dipesan 50 dalam satu nota tampil di atas produk yang dipesan 1 dalam empat nota berbeda. Hasil itu sesuai dengan aturan total quantity. Pelanggan yang memiliki dua nota juga tampil di atas pelanggan yang masing-masing memiliki satu nota.
-
-### 12.7 Hal yang perlu diperiksa bila urutan terlihat salah
-
-- Pastikan nota yang dibuat sudah berstatus `ready` atau `delivered`, bukan `draft`
-- Pastikan tanggal nota berada dalam rentang 90 hari terakhir
-- Pastikan backend sudah memakai query terbaru dan proses backend sudah dimuat ulang
-- Pastikan halaman web mengambil snapshot dashboard terbaru setelah nota disimpan
-- Periksa apakah total quantity dua produk memang sama sebelum menyimpulkan tie breaker salah
-- Periksa satuan produk karena total quantity saat ini dibandingkan apa adanya walaupun satuannya berbeda
-- Jangan memakai sisa stok sebagai pembanding karena stok memang tidak dipakai dalam algoritma ini
-
-Batas waktu pada query memakai waktu saat ini, bukan tanggal pada tengah malam. Hal ini penting karena nota yang dibuat pada hari yang sama harus tetap masuk hitungan. Apabila batas atas hanya memakai tanggal, nota yang dibuat setelah tengah malam dapat terlewat dari hasil query.
-
-### 12.8 Checklist sebelum memakai data asli
+### 12.5 Checklist sebelum memakai data asli
 
 Data dummy tidak boleh langsung diganti dengan data asli tanpa pemeriksaan berikut.
 
@@ -529,4 +479,3 @@ Data dummy tidak boleh langsung diganti dengan data asli tanpa pemeriksaan berik
 - Hasil analisis ditulis sebagai temuan toko hanya setelah datanya benar-benar berasal dari toko
 
 Checklist ini menjaga agar metode yang sudah dibuat pada data dummy dapat dipakai ulang tanpa mencampurkan data pribadi pelanggan ke repository.
-```
