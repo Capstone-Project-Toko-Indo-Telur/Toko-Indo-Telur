@@ -53,9 +53,11 @@ Karena data penjualan riil tidak tersedia, pertanyaan 4-5 dijawab dengan data tr
 | `data/transaction_items_dummy.csv` | 500 item                                              | Barang per nota (satu baris per item)                                                                 |
 | `data/stock_movements_dummy.csv`   | 577 pergerakan                                        | Pergerakan stok (restock dan penjualan), dibuat dari transaksi                                        |
 | `evaluasi_intent.py`               | Script Python standalone (tanpa dependensi eksternal) | Validasi kualitas dataset (`TC-12`) dan komparasi 2 baseline model (`TC-09`)                          |
-| `generate_transaksi_dummy.py`      | Script Python standalone (tanpa dependensi eksternal) | Pembuat lima tabel dataset transaksi dummy (termasuk pergerakan stok) beserta pengecekan aturan skema |
+| `generate_dataset_dummy.py`      | Script Python standalone (tanpa dependensi eksternal) | Pembuat lima tabel dataset transaksi dummy (termasuk pergerakan stok) beserta pengecekan aturan skema |
 | `notebooks/analisis_intent_produk.ipynb` | Notebook Google Colab | Dokumentasi pembuatan dataset intent, analisis pertanyaan bisnis 1-3, dan rekomendasi |
 | `notebooks/analisis_transaksi_dummy.ipynb` | Notebook Google Colab | Wrangling (assessing dan cleaning), analisis pertanyaan bisnis 4-5, validasi, dan rekomendasi bersyarat |
+| `algoritma-urutan-produk-pelanggan.md` | Dokumen algoritma | Aturan pengurutan produk dari total quantity terjual dan pelanggan dari jumlah nota beserta query yang dipakai |
+| `hitung_ranking.py` | Script Python standalone tanpa dependensi eksternal | Menghitung urutan produk dan pelanggan dari data dummy untuk memeriksa aturan algoritma |
 
 ---
 
@@ -63,7 +65,7 @@ Karena data penjualan riil tidak tersedia, pertanyaan 4-5 dijawab dengan data tr
 
 > Seluruh data di folder ini adalah **data dummy** buatan tim. Bukan data penjualan nyata Toko Indo Telur.
 
-### 3.1 Dataset yang Dibuat dengan `generate_transaksi_dummy.py`
+### 3.1 Dataset yang Dibuat dengan `generate_dataset_dummy.py`
 
 Lima file berikut dihasilkan oleh satu skrip, dan kolomnya mengikuti `docs/database-schema.md`, tanpa kolom tambahan:
 
@@ -78,7 +80,7 @@ Lima file berikut dihasilkan oleh satu skrip, dan kolomnya mengikuti `docs/datab
 **Cara menjalankan** (Python 3, tanpa library tambahan, dari root repository):
 
 ```bash
-python data-science/generate_transaksi_dummy.py
+python data-science/generate_dataset_dummy.py
 ```
 
 Seed acak 42, sehingga hasilnya selalu identik. Seluruh parameter ada di bagian `PARAMETER` pada skrip.
@@ -384,3 +386,147 @@ Berlaku bila pola serupa terlihat pada data riil toko:
 ### 10.5 Keterbatasan
 
 Seluruh data dummy. Periode hanya 15 hari, sehingga pola musiman dan jam ramai tidak dianalisis. Stok disimulasikan tanpa kejadian stok habis. Hasil perlu divalidasi dengan data riil toko sebelum dipakai untuk keputusan bisnis.
+
+---
+
+## 11. Urutan Produk dan Pelanggan
+
+Algoritma ini dibuat supaya produk dengan total penjualan terbesar dan pelanggan yang paling sering membeli tampil lebih dulu dan lebih mudah dicari. Produk diurutkan dari total quantity yang terjual dalam 90 hari terakhir. Pelanggan diurutkan dari jumlah nota dalam 90 hari terakhir.
+
+Hanya nota berstatus `ready` dan `delivered` yang dihitung. Nota `draft` tidak dihitung karena belum menjadi penjualan. Stok yang tersisa juga tidak dipakai untuk menentukan urutan produk. Sebagai contoh, produk yang dipesan 50 dalam satu nota tampil di atas produk yang dipesan 1 dalam empat nota berbeda karena total penjualannya lebih besar.
+
+Kalau total quantity produk sama, produk yang muncul di jumlah nota lebih banyak tampil lebih dulu. Kalau masih sama, urutannya ditentukan dari waktu terakhir terjual lalu nama dan id. Untuk pelanggan, kalau jumlah notanya sama, pelanggan yang terakhir membeli tampil lebih dulu lalu urutannya mengikuti nama dan id. Produk dan pelanggan yang belum pernah muncul di nota tetap ditampilkan di bawah.
+
+Query pengurutan dipasang pada snapshot dashboard di `backend/src/routes/dashboard.routes.js`. Frontend tidak diubah karena urutan dari backend dipertahankan saat pencarian dan pembagian halaman. Pemilih produk dan pelanggan saat membuat nota memakai data yang sama sehingga urutan barang pada tahap 2 Nota baru sama dengan urutan pada halaman produk.
+
+Dokumen lengkapnya ada di `algoritma-urutan-produk-pelanggan.md`. Script `hitung_ranking.py` dipakai untuk memeriksa hitungan yang sama pada data dummy. Algoritma ini sudah dites dengan `npm run test:dashboard` dan tes manual di web lokal dengan membuat nota uji.
+
+Batasan algoritma ini adalah total quantity dibandingkan apa adanya walaupun satuan produk berbeda. Riwayat nota yang masih sedikit juga membuat urutannya mudah berubah. Produk baru akan berada di bawah sampai produk tersebut muncul di nota yang selesai. Rentang 90 hari masih berupa pilihan awal dan dapat disesuaikan setelah data penjualan asli terkumpul.
+
+---
+
+## 12. Panduan Menjalankan Ulang dan Memvalidasi Hasil
+
+Bagian ini merangkum cara memeriksa ulang hasil Data Science dari awal. Semua perintah dijalankan dari folder utama repository kecuali perintah tes dashboard yang dijalankan dari folder backend.
+
+### 12.1 Pemeriksaan yang perlu disiapkan
+
+- Python 3 sudah terpasang
+- Node.js dan npm sudah terpasang untuk tes dashboard
+- PostgreSQL lokal sudah berjalan untuk tes dashboard
+- File `.env` backend sudah dibuat dari contoh yang tersedia dan tidak ikut dipush
+- Dataset dummy di folder `data-science/data` tidak diubah sebelum pemeriksaan
+
+### 12.2 Evaluasi dataset intent
+
+Jalankan perintah berikut.
+
+```bash
+python data-science/evaluasi_intent.py
+```
+
+Hasil yang diharapkan pada dataset saat ini adalah sebagai berikut.
+
+| Pemeriksaan | Hasil |
+| --- | --- |
+| Jumlah pesan | 250 |
+| Jumlah kelas | 5 |
+| Pesan per kelas | 50 |
+| Baris kosong | 0 |
+| Teks duplikat persis | 0 |
+| Label di luar kelas sah | 0 |
+| Accuracy Konfigurasi A | 0.86 |
+| Macro-F1 Konfigurasi A | 0.86 |
+| Accuracy Konfigurasi B | 0.86 |
+| Macro-F1 Konfigurasi B | 0.86 |
+
+Angka tersebut hanya menunjukkan bahwa dataset dan proses evaluasi berjalan pada data dummy. Angka itu tidak boleh dibaca sebagai kinerja chatbot pada percakapan pelanggan asli.
+
+### 12.3 Pemeriksaan urutan produk dan pelanggan
+
+Jalankan script ranking pada dataset transaksi dummy.
+
+```bash
+python data-science/hitung_ranking.py --data-dir data-science/data
+```
+
+Pada data dummy saat ini, rentang hitung berakhir pada 3 Desember 2026 dan nota yang dihitung berjumlah 146. Tiga produk teratas adalah Minyak Goreng Sunco 2 Liter dengan total 208 dus, Naraya Soya dengan total 165 dus, dan Apollo Pandan dengan total 131 dus. Tiga pelanggan teratas adalah Toko Dummy 05 dengan 26 nota, Toko Dummy 04 dengan 24 nota, dan Toko Dummy 10 dengan 20 nota.
+
+Hasil tersebut dipakai untuk memeriksa aturan hitung, bukan untuk menyimpulkan produk atau pelanggan terbaik di toko asli. Seluruh nama pelanggan dan pola transaksinya adalah data dummy.
+
+### 12.4 Contoh pemeriksaan tie breaker
+
+Tie breaker perlu diperiksa karena total penjualan dua produk dapat sama. Contoh berikut memakai data uji sederhana.
+
+| Produk | Total quantity | Jumlah nota | Hasil urutan |
+| --- | ---: | ---: | --- |
+| Produk A | 50 | 1 | Di atas Produk B |
+| Produk B | 43 | 2 | Di bawah Produk A |
+| Produk C | 20 | 4 | Di atas Produk D |
+| Produk D | 20 | 2 | Di bawah Produk C |
+
+Produk A berada di atas Produk B karena total quantity-nya lebih besar walaupun jumlah notanya lebih sedikit. Produk C berada di atas Produk D karena total quantity keduanya sama, tetapi Produk C muncul pada jumlah nota yang lebih banyak.
+
+Kalau total quantity dan jumlah nota sama, produk yang terakhir terjual tampil lebih dulu. Kalau waktu terakhir terjual juga sama, urutan dilanjutkan dengan nama produk lalu id produk. Aturan ini membuat urutan tetap sama setiap kali data yang sama dimuat ulang.
+
+### 12.5 Tes query dashboard
+
+Periksa sintaks file backend terlebih dahulu.
+
+```bash
+node --check backend/src/routes/dashboard.routes.js
+```
+
+Perintah tersebut tidak menampilkan keluaran apabila sintaks JavaScript tidak bermasalah. Setelah itu jalankan tes dashboard dari folder backend.
+
+```bash
+cd backend
+npm run test:dashboard
+cd ..
+```
+
+Tes dinyatakan lolos apabila baris terakhir diawali kata `OK`. Tes ini memakai skema PostgreSQL terpisah untuk pengujian sehingga data pada database lokal yang dipakai membuka web tidak diganti oleh data tes.
+
+### 12.6 Tes manual pada web lokal
+
+Tes manual dilakukan dengan produk dan pelanggan uji, bukan data pelanggan asli. Urutan pemeriksaan yang dipakai adalah sebagai berikut.
+
+1. Buat beberapa produk uji dengan satuan yang sama.
+2. Buat beberapa pelanggan uji.
+3. Buat nota berstatus siap dengan jumlah barang yang berbeda.
+4. Periksa urutan pada halaman Produk dan stok.
+5. Periksa urutan barang pada tahap 2 Nota baru.
+6. Periksa urutan pada halaman Pelanggan.
+7. Muat ulang halaman dan pastikan urutannya tidak berubah tanpa nota baru.
+
+Pada pengujian lokal, produk yang dipesan 50 dalam satu nota tampil di atas produk yang dipesan 1 dalam empat nota berbeda. Hasil itu sesuai dengan aturan total quantity. Pelanggan yang memiliki dua nota juga tampil di atas pelanggan yang masing-masing memiliki satu nota.
+
+### 12.7 Hal yang perlu diperiksa bila urutan terlihat salah
+
+- Pastikan nota yang dibuat sudah berstatus `ready` atau `delivered`, bukan `draft`
+- Pastikan tanggal nota berada dalam rentang 90 hari terakhir
+- Pastikan backend sudah memakai query terbaru dan proses backend sudah dimuat ulang
+- Pastikan halaman web mengambil snapshot dashboard terbaru setelah nota disimpan
+- Periksa apakah total quantity dua produk memang sama sebelum menyimpulkan tie breaker salah
+- Periksa satuan produk karena total quantity saat ini dibandingkan apa adanya walaupun satuannya berbeda
+- Jangan memakai sisa stok sebagai pembanding karena stok memang tidak dipakai dalam algoritma ini
+
+Batas waktu pada query memakai waktu saat ini, bukan tanggal pada tengah malam. Hal ini penting karena nota yang dibuat pada hari yang sama harus tetap masuk hitungan. Apabila batas atas hanya memakai tanggal, nota yang dibuat setelah tengah malam dapat terlewat dari hasil query.
+
+### 12.8 Checklist sebelum memakai data asli
+
+Data dummy tidak boleh langsung diganti dengan data asli tanpa pemeriksaan berikut.
+
+- Pemilik toko sudah memberi izin penggunaan data
+- Nomor telepon dan identitas pelanggan sudah dihapus atau disamarkan
+- Percakapan pelanggan asli tidak dimasukkan tanpa izin khusus
+- Nama kolom ekspor sama dengan data dictionary pada bagian 5
+- Status nota dan status pembayaran memakai nilai yang sama dengan skema aplikasi
+- Satuan produk sudah disepakati, terutama untuk kg, liter, butir, bungkus, dan botol
+- Produk yang belum ada di katalog dicatat sebagai temuan, bukan dibuang diam-diam
+- Rentang 90 hari ditinjau lagi berdasarkan jumlah nota asli yang tersedia
+- Ambang risiko stok ditinjau lagi berdasarkan jadwal restock toko
+- Hasil analisis ditulis sebagai temuan toko hanya setelah datanya benar-benar berasal dari toko
+
+Checklist ini menjaga agar metode yang sudah dibuat pada data dummy dapat dipakai ulang tanpa mencampurkan data pribadi pelanggan ke repository.
+```
