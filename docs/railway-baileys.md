@@ -42,7 +42,7 @@ Dokumen ini adalah rancangan konfigurasi deployment Railway untuk provider `WHAT
 - Pada startup container, `server.js` otomatis memanggil `startBaileysClient()` jika `WHATSAPP_PROVIDER=baileys` dan memulihkan session dari `WHATSAPP_SESSION_DIR`.
 - Putus koneksi non-logout di-handle dengan exponential backoff (`3s -> 6s -> 12s -> 24s -> 48s -> max 60s`), `515 restartRequired` reconnect dalam `1s`.
 - `440 connectionReplaced` menghentikan reconnect otomatis untuk mencegah konflik dengan instance lain.
-- `401 loggedOut` membersihkan file sesi agar siap pairing ulang, dengan mempertahankan direktori mount Volume.
+- `401 loggedOut` menghentikan reconnect otomatis tanpa menghapus sesi, termasuk saat pairing aktif. Jangan mengulang pairing jika akun dibatasi.
 - `SIGINT`/`SIGTERM` memicu graceful shutdown: membersihkan timer reconnect, menutup socket Baileys, menutup HTTP server, lalu menutup pool PostgreSQL.
 
 ## 7. Pairing code di Railway
@@ -69,11 +69,11 @@ Baileys 7.2.3 dalam lockfile menerbitkan event connection.update dengan qr setel
 
 Pastikan WHATSAPP_SESSION_DIR menunjuk tepat ke mount path Volume service backend. Jika container memakai USER node dan Volume menolak akses, pengaturan Railway RAILWAY_RUN_UID=0 menjalankan container sebagai root agar Volume bisa ditulis.
 
-Log startup menampilkan Sesi dibaca dengan identity, account, dan storage_writable tanpa nomor maupun kunci sesi. Setelah pairing sukses, tunggu pesan Terhubung ke WhatsApp. Kredensial tersimpan. Sesudah redeploy, identity=true dan account=true menunjukkan identitas sesi masih terbaca. Jika keduanya false, periksa mount Volume dan path yang dipakai service.
+Log startup menampilkan `auth.ready` dengan identity, account, dan storage_writable tanpa nomor maupun kunci sesi. Setelah pairing sukses, tunggu pesan Terhubung ke WhatsApp. Kredensial tersimpan. Sesudah redeploy, identity=true dan account=true menunjukkan identitas sesi masih terbaca. Jika keduanya false, periksa mount Volume dan path yang dipakai service.
 
-Log Koneksi ditutup menampilkan code serta reason/location yang dikenali. Status 401 berarti sesi ditolak, tetapi kode tersebut sendiri belum membuktikan penyebabnya. Catat log startup dan disconnect untuk diagnosis. Jangan mengulang pairing berkali-kali tanpa memeriksa hasil ini.
+Log `disconnect` menampilkan code serta reason/location yang dikenali. Status 401 berarti sesi ditolak, tetapi kode tersebut sendiri belum membuktikan penyebabnya. Catat log startup dan disconnect untuk diagnosis. Jangan mengulang pairing berkali-kali tanpa memeriksa hasil ini.
 
-Service menunggu penyimpanan kredensial sebelum reconnect dan shutdown. Saat logout, service membersihkan file sesi beserta cadangan dan file sementara tanpa menghapus direktori mount Volume. Kegagalan penyimpanan atau pembersihan ditampilkan dan tidak diabaikan.
+Service menunggu penyimpanan kredensial sebelum reconnect dan shutdown. Saat 401, file sesi dipertahankan. Periksa `auth.write_failed`, `auth.flushed`, dan `reconnect.scheduled` berdasarkan `boot` dan `socket`. Nilai `railway_mount_match` hanya membandingkan path, bukan bukti Volume terpasang.
 
 ## 8. Alternatif pairing QR lokal
 1. Jangan pernah membuat endpoint HTTP publik untuk QR Code atau file session.
