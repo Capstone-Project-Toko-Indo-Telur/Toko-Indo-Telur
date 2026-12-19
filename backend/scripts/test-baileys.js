@@ -152,8 +152,10 @@ try {
       key: { id: "before-restart", remoteJid: "123456789@lid", fromMe: false },
       messageTimestamp: Math.floor(Date.now() / 1000), message: { conversation: "stok?" },
     }, {
-      beginOrInspectWebhookDelivery: async () => ({ action: "process_ai", record: null }),
+      beginOrInspectWebhookDelivery: async () => ({ action: "process_ai", record: { id: 1, processing_claim_token: "qa" } }),
       requestChatbotRespond: () => delayed.promise,
+      saveWebhookAiResult: async () => ({ delivery_claim_token: "qa" }),
+      recordWebhookDeliveryAttempt: async () => ({ id: 1 }),
     });
     first.auth.creds.me = { id: "private-token" };
     first.events["creds.update"]();

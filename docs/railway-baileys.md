@@ -1,6 +1,6 @@
 # Railway — backend WhatsApp Baileys
 
-Audit lokal 18 Desember 2026. **NO-GO** hingga bukti staging dan konfigurasi aktual tersedia. Ini panduan persiapan, bukan izin deploy. Lihat [laporan](../point.md).
+Audit lokal 19 Desember 2026. **NO-GO** hingga bukti staging dan konfigurasi aktual tersedia. Ini panduan persiapan, bukan izin deploy. Lihat [laporan](./baileys-stability-report.md).
 
 ## Terverifikasi dari repositori
 
@@ -26,6 +26,23 @@ Audit lokal 18 Desember 2026. **NO-GO** hingga bukti staging dan konfigurasi akt
 
 [Railway menyediakan metadata volume](https://docs.railway.com/volumes) saat runtime. Jangan memalsukan RAILWAY_VOLUME_MOUNT_PATH. Identifikasi Railway memakai RAILWAY_SERVICE_ID, RAILWAY_ENVIRONMENT_ID, RAILWAY_DEPLOYMENT_ID atau RAILWAY_VOLUME_MOUNT_PATH. Bila semuanya absen, guard Railway tidak aktif. Pastikan metadata tersedia.
 
+## Prasyarat tambahan
+
+- Terapkan migrasi 017. Tetap gunakan WHATSAPP_BAILEYS_AUTH_STORE=file. Jangan menyalin sesi ke PostgreSQL. Lihat [kontrak variabel dan risiko](./baileys-stability-report.md).
+- Satu replica, satu proses dan satu database langsung atau pool **session mode**, bukan transaction pooling. Semua pemilik wajib memakai database yang sama. Pool Baileys memerlukan hingga enam koneksi termasuk satu untuk advisory lock. Hindari overlap dua deployment. Bila pemilik baru mendapat conflict, hentikan pemilik lama dan verifikasi sebelum start manual.
+- Gunakan USER node. Verifikasi akses mount dengan UID efektif dan data tiruan. RAILWAY_RUN_UID=0 bukan perbaikan logout; jangan ubah UID aktif tanpa uji izin dan rollback.
+- GET /api/health bersifat lokal. GET /api/chatbot/baileys/diagnostics membutuhkan Bearer CHATBOT_ADMIN_API_KEY. Jangan tempel header ke tiket. WHATSAPP_BAILEYS_LOG_LEVEL=warn hanya mencatat tingkat event internal; log pairing lama tetap sensitif.
+
+## Uji staging manual, hanya dengan persetujuan operator
+
+1. Gunakan nomor dan volume staging terpisah, sesi valid, pairing=false. Catat boot, PID, deployment, socket, status dan waktu mulai. Biarkan 1 jam tanpa pesan.
+2. Aktifkan penerimaan dengan persetujuan. Dari satu pelanggan uji sapaan dan pertanyaan stok. Cocokkan jawaban dengan katalog QA dan satu pengiriman per ID.
+3. Ulangi dengan 2, 5, 10 pelanggan, variasikan produk dan pertanyaan lanjutan. Patuhi kuota per menit. Periksa penerima, antrean, ledger dan isolasi konteks.
+4. Restart terkontrol: tunggu SIGTERM, flush, penghentian pemilik lama, lalu boot baru dengan mount sama. Pastikan open tanpa QR, tanpa pengiriman ulang. Periksa kasir tetap sehat.
+5. Pantau 24 jam: uptime, disconnect, RSS/CPU, antrean, error penyimpanan, kuota, latency dan unknown. Bandingkan periode idle dan aktif. Tidak ada restart otomatis karena status bot.
+
+**Stop segera saat 401**: hentikan uji kirim, jangan pairing atau hapus volume. Simpan hanya waktu, durasi, kode, reason, versi, ID teknis, metrik dan urutan event. Untuk 440 cek pemilik. Untuk unknown jangan retry sebelum verifikasi manual di perangkat.
+
 ## Checklist sebelum persetujuan
 
 - [ ] Cocokkan revision, Dockerfile root, CMD, versi Node aktual dan jumlah proses. Satu replica dan satu pemilik sesi; cek juga worker, service lain, deployment lama dan lokal. Jangan menjalankan salinan sesi yang sama bersamaan.
@@ -40,7 +57,7 @@ Audit lokal 18 Desember 2026. **NO-GO** hingga bukti staging dan konfigurasi akt
 Urutkan time per boot, pid dan socket. Boot UUID berubah saat modul dimuat ulang; PID dapat berulang antar-container. Socket baru dalam boot sama bukan restart proses. Cocokkan dengan identitas deployment di Railway. Jangan ekspor log pairing lama, payload, nomor atau berkas sesi.
 
 - startup → auth.ready berarti state termuat dan save awal berhasil, bukan bukti persistensi antar-container. auth.mount_unverified, auth.incomplete, auth.read_failed atau auth.write_failed: hentikan aktivasi dan periksa storage. HTTP tetap hidup.
-- creds.update → disconnect code=515 → auth.flushed phase=close → reconnect.scheduled delayMs=1000 → socket baru → connection.update open → auth.flushed phase=open. Ini contoh alur, bukan log insiden. Putus sementara lain: 3, 6, 12, 24, 48, maksimum 60 detik.
+- creds.update → disconnect code=515 → auth.flushed phase=close → reconnect.scheduled delayMs=750–1000 → socket baru → connection.update open → auth.flushed phase=open. Ini contoh alur, bukan log insiden. Putus sementara lain: 3, 6, 12, 24, 48, maksimum 60 detik, dengan jitter 75–100%, maksimal 8 retry berturut-turut. Anggaran pulih setelah 60 detik terhubung.
 - 401 terminal dalam proses; 440 menandakan penggantian koneksi dan menghentikan retry otomatis. Periksa reason, source dan location; unknown bukan bukti penyebab. Jika sesi dicabut atau akun dibatasi, hentikan percobaan.
 - shutdown signal=SIGTERM/SIGINT → auth.flushed phase=shutdown bila writer tersedia. Tidak ada shutdown tidak membuktikan OOM; cocokkan dengan metrik dan event platform.
 

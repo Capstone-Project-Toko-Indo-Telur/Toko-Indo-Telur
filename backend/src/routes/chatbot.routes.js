@@ -1,3 +1,4 @@
+import { baileysDiagnostics } from "../services/baileys.service.js";
 import { Router } from "express";
 import {
   getChatbotDeliveries,
@@ -27,6 +28,9 @@ export const chatbotRateLimiter = createRateLimiter({
 
 router.use(chatbotRateLimiter);
 router.get("/health", getChatbotHealth);
+router.get("/baileys/diagnostics", requireChatbotAdminApiKey, (_req, res) => {
+  res.json({ success: true, data: baileysDiagnostics() });
+});
 router.post("/360dialog/check", requireChatbotAdminApiKey, async (_req, res) => {
   if (!sandboxConfig().configured) return res.sendStatus(404);
   res.json({ success: true, data: await checkSandbox() });

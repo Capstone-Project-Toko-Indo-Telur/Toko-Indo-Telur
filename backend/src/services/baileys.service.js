@@ -1,3 +1,7 @@
+import { baileysPool } from "../config/database.js";
+import { acquireOwner, postgresAuth, trackAuth } from "./baileys-auth.js";
+import { createInbox } from "./baileys-queue.js";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -16,12 +20,9 @@ import pino from "pino";
 import qrcode from "qrcode-terminal";
 import {
   beginOrInspectWebhookDelivery,
-  claimWebhookMessage,
-  completeWebhookMessage,
   getWhatsappConfig,
   markWebhookProcessingFailed,
   recordWebhookDeliveryAttempt,
-  releaseWebhookMessage,
   requestChatbotRespond,
   saveWebhookAiResult,
 } from "./chatbot.service.js";
@@ -32,7 +33,19 @@ const BACKOFF_INITIAL_MS = 3_000;
 const BACKOFF_MAX_MS = 60_000;
 const MAX_REPLY_LENGTH = 2000;
 
-const silentLogger = pino({ level: "silent" });
+const version = createRequire(import.meta.url)("@whiskeysockets/baileys/package.json").version;
+let flight, owner, ending;
+const inbox = createInbox();
+const stats = { received: 0, attempts: 0, dropped: 0 };
+export function baileysDiagnostics() {
+  return { ...getBaileysConnectionStatus(), ...stats, queue: inbox.depth, socket: runtime.activeSocketId,
+    boot, pid: process.pid, node: process.version, version };
+}
+function safeLogger(socket) {
+  const level = process.env.WHATSAPP_BAILEYS_LOG_LEVEL || "warn";
+  return pino({ level: ["silent","error","warn","info","debug","trace"].includes(level) ? level : "warn",
+    hooks: { logMethod(_args, _method, severity) { trace("library", socket, { severity }); } } });
+}
 
 const runtime = {
   sock: null,
@@ -77,7 +90,7 @@ export function createCredentialWriter(saveCreds, onError) {
 
 const boot = randomUUID();
 function trace(event, socket, fields = {}) {
-  console.info(JSON.stringify({ service: "baileys", boot, pid: process.pid,
+  console.info(JSON.stringify({ service: "baileys", version, deployment: process.env.RAILWAY_DEPLOYMENT_ID || null, boot, pid: process.pid,
     time: new Date().toISOString(), socket, event, ...fields }));
 }
 
@@ -170,7 +183,7 @@ export function getBaileysConnectionStatus() {
     provider: config.provider,
     enabled: config.enabled,
     status: config.enabled ? runtime.status : "disabled",
-    connected: runtime.status === "open",
+    connected: isBaileysReady(),
     qr_pending: runtime.qrPending,
     pairing_enabled: config.pairingEnabled,
     receive_enabled: config.receiveEnabled,
@@ -183,7 +196,7 @@ export function getBaileysConnectionStatus() {
 }
 
 export function isBaileysReady() {
-  return getBaileysRuntimeConfig().enabled && runtime.status === "open" && Boolean(runtime.sock);
+  return getBaileysRuntimeConfig().enabled && !runtime.shuttingDown && runtime.status === "open" && Boolean(runtime.sock);
 }
 
 export function extractIncomingBaileysMessage(msg, { nowSeconds = Math.floor(Date.now() / 1000), maxAgeSeconds = 300 } = {}) {
@@ -224,6 +237,7 @@ export function extractIncomingBaileysMessage(msg, { nowSeconds = Math.floor(Dat
     return { accept: false, reason: "protocol_stub" };
   }
 
+  if (!/^[0-9]+(?::[0-9]+)?@(lid|s\.whatsapp\.net)$/.test(remoteJid)) return { accept: false, reason: "unsupported_jid" };
   const messageId = typeof msg.key.id === "string" ? msg.key.id.trim() : "";
   if (!messageId) {
     return { accept: false, reason: "missing_message_id" };
@@ -235,7 +249,7 @@ export function extractIncomingBaileysMessage(msg, { nowSeconds = Math.floor(Dat
     : typeof rawTs === "object" && rawTs !== null && typeof rawTs.toNumber === "function"
       ? rawTs.toNumber()
       : Number(rawTs);
-  if (!Number.isFinite(ts) || ts <= 0 || (nowSeconds - ts) > maxAgeSeconds) {
+  if (!Number.isFinite(ts) || ts <= 0 || ts > nowSeconds + 60 || (nowSeconds - ts) > maxAgeSeconds) {
     return { accept: false, reason: "stale_or_missing_timestamp" };
   }
 
@@ -244,11 +258,8 @@ export function extractIncomingBaileysMessage(msg, { nowSeconds = Math.floor(Dat
     return { accept: false, reason: "empty_content" };
   }
 
-  const text = (
-    content.conversation
-    ?? content.extendedTextMessage?.text
-    ?? ""
-  ).trim();
+  const body = content.conversation ?? content.extendedTextMessage?.text;
+  const text = typeof body === "string" ? body.trim() : "";
 
   if (!text) {
     return { accept: false, reason: "non_text_or_empty" };
@@ -268,18 +279,27 @@ export function extractIncomingBaileysMessage(msg, { nowSeconds = Math.floor(Dat
   };
 }
 
-function consumeOutboundRateLimit(maxPerMinute) {
+function consumeOutboundRateLimit(maxPerMinute, to) {
   const now = Date.now();
   const cutoff = now - 60_000;
-  runtime.replyTimestamps = runtime.replyTimestamps.filter((ts) => ts > cutoff);
-  if (runtime.replyTimestamps.length >= maxPerMinute) {
+  runtime.replyTimestamps = runtime.replyTimestamps.filter(entry => entry.ts > cutoff);
+  const perSender = parsePositiveInt(process.env.WHATSAPP_BAILEYS_PER_RECIPIENT, 6);
+  if (runtime.replyTimestamps.length >= maxPerMinute ||
+      runtime.replyTimestamps.filter(entry => entry.to === to).length >= perSender) {
     return false;
   }
-  runtime.replyTimestamps.push(now);
+  runtime.replyTimestamps.push({ ts: now, to });
   return true;
 }
 
-export async function sendBaileysTextReply({ to, text, sock = runtime.sock } = {}) {
+const outbound = createInbox(16, 1);
+export async function sendBaileysTextReply(options = {}) {
+  const sock = options.sock === undefined ? runtime.sock : options.sock;
+  const expires = Date.now() + 30000;
+  return outbound.add("send", () => deliver({ expires, ...options, sock })) ?? { sent: false, status: "pending", failure_kind: "temporary", reason: "queue_full", delivery_mode: "baileys" };
+}
+
+async function deliver({ to, text, sock = runtime.sock, correlation, expires = Infinity } = {}) {
   const config = getBaileysRuntimeConfig();
   if (!config.enabled) {
     return {
@@ -292,7 +312,7 @@ export async function sendBaileysTextReply({ to, text, sock = runtime.sock } = {
     };
   }
 
-  if (!sock || sock !== runtime.sock || runtime.status !== "open") {
+  if (Date.now() > expires || runtime.shuttingDown || !sock || sock !== runtime.sock || runtime.status !== "open") {
     return {
       sent: false,
       status: "pending",
@@ -303,7 +323,7 @@ export async function sendBaileysTextReply({ to, text, sock = runtime.sock } = {
     };
   }
 
-  if (!consumeOutboundRateLimit(config.maxRepliesPerMinute)) {
+  if (!consumeOutboundRateLimit(config.maxRepliesPerMinute, to)) {
     return {
       sent: false,
       status: "pending",
@@ -314,8 +334,18 @@ export async function sendBaileysTextReply({ to, text, sock = runtime.sock } = {
     };
   }
 
+  const started = Date.now(), socket = runtime.activeSocketId;
+  let timer;
+
+  stats.attempts++;
   try {
-    const sentMsg = await sock.sendMessage(to, { text });
+    const sentMsg = await Promise.race([
+      sock.sendMessage(to, { text }),
+      new Promise((_,reject) => {
+        timer = setTimeout(() => reject(new DOMException("deadline", "TimeoutError")),
+          Math.min(25000, parsePositiveInt(process.env.WHATSAPP_BAILEYS_SEND_TIMEOUT_MS, 15000)));
+      }),
+    ]);
     return {
       sent: true,
       status: "sent",
@@ -324,17 +354,20 @@ export async function sendBaileysTextReply({ to, text, sock = runtime.sock } = {
     };
   } catch (error) {
     // A timeout after sendMessage starts does not establish non-delivery.
-    const ambiguous = error?.output?.statusCode === DisconnectReason.timedOut ||
-      error?.code === "ETIMEDOUT" || error?.name === "TimeoutError";
+    const ambiguous = ![400, 403].includes(error?.output?.statusCode);
     trace("send.failed", runtime.activeSocketId, { ambiguous });
     return {
       sent: false,
-      status: ambiguous ? "unknown" : "pending",
-      failure_kind: ambiguous ? "ambiguous_timeout" : "temporary",
+      status: ambiguous ? "unknown" : "failed",
+      failure_kind: ambiguous ? "ambiguous_timeout" : "definitive",
       delivery_mode: "baileys",
       reason: ambiguous ? "baileys_send_timeout" : "baileys_send_failed",
       error_message: ambiguous ? "Status pengiriman Baileys belum diketahui." : "Gagal mengirim balasan lewat Baileys.",
     };
+  } finally {
+    clearTimeout(timer);
+
+    trace("outbound", socket, { correlation, duration_ms: Date.now()-started });
   }
 }
 
@@ -352,16 +385,17 @@ export async function handleBaileysIncomingMessage(rawMsg, deps = {}) {
     return { handled: false, reason: extracted.reason };
   }
 
-  const beginDelivery = deps.beginOrInspectWebhookDelivery ?? beginOrInspectWebhookDelivery;
-  const respondFn = deps.requestChatbotRespond ?? requestChatbotRespond;
-  const saveAiFn = deps.saveWebhookAiResult ?? saveWebhookAiResult;
-  const failFn = deps.markWebhookProcessingFailed ?? markWebhookProcessingFailed;
-  const recordFn = deps.recordWebhookDeliveryAttempt ?? recordWebhookDeliveryAttempt;
+  const withDb = fn => args => fn({ ...args, dbPool: baileysPool });
+  const beginDelivery = deps.beginOrInspectWebhookDelivery ?? withDb(beginOrInspectWebhookDelivery);
+  const respondFn = deps.requestChatbotRespond ?? withDb(requestChatbotRespond);
+  const saveAiFn = deps.saveWebhookAiResult ?? withDb(saveWebhookAiResult);
+  const failFn = deps.markWebhookProcessingFailed ?? withDb(markWebhookProcessingFailed);
+  const recordFn = deps.recordWebhookDeliveryAttempt ?? withDb(recordWebhookDeliveryAttempt);
   // An AI response can finish after reconnect. Never send it through a different socket.
+  const correlation = randomUUID(), started = Date.now(), socket = runtime.activeSocketId;
   const origin = deps.sock ?? runtime.sock;
-  const sendFn = deps.sendBaileysTextReply ?? (reply => sendBaileysTextReply({ ...reply, sock: origin }));
+  const sendFn = deps.sendBaileysTextReply ?? (reply => sendBaileysTextReply({ ...reply, sock: origin, correlation, expires: deps.deadline ?? started + 30000 }));
 
-  let dbAvailable = true;
   let claimResult;
   try {
     claimResult = await beginDelivery({
@@ -371,103 +405,73 @@ export async function handleBaileysIncomingMessage(rawMsg, deps = {}) {
       senderId: extracted.senderId,
     });
   } catch {
-    dbAvailable = false;
-    trace("dedup.memory_fallback", runtime.activeSocketId);
-    const fallbackClaim = claimWebhookMessage(extracted.provider, extracted.messageId);
-    claimResult = fallbackClaim.duplicate
-      ? { action: "ignore", reason: "duplicate_message", record: null }
-      : { action: "process_ai", untracked: true, record: null };
+    trace("ledger.unavailable", socket, { correlation });
+    return { handled: false, reason: "ledger_unavailable" };
+  } finally {
+    trace("ledger.claim", socket, { correlation, db_ms: Date.now()-started });
   }
 
   if (claimResult.action === "ignore") {
     return { handled: false, duplicate: true, reason: claimResult.reason };
   }
 
-  if (claimResult.action === "retry_delivery") {
-    const existingRecord = claimResult.record;
-    const delivery = await sendFn({ to: extracted.senderId, text: existingRecord.reply_text });
-    await recordFn({
-      deliveryId: existingRecord.id,
-      deliveryResult: delivery,
-      deliveryClaimToken: existingRecord.delivery_claim_token,
-    });
-    return { handled: true, retried: true, sent: delivery.sent };
+  if (!claimResult.record?.id || claimResult.untracked) {
+    return { handled: false, reason: "ledger_unavailable" };
   }
 
-  const trackedDeliveryId = claimResult.record?.id || null;
-  try {
-    const chatbotResult = await respondFn({
-      message: extracted.text,
-      senderId: extracted.senderId,
-      channel: extracted.channel,
-      useGenerative: true,
-    });
+  const deliveryId = claimResult.record.id;
+  async function deliverClaim(record, text) {
+    if (!record?.delivery_claim_token) return { handled: false, reason: "delivery_lease_lost" };
+    try {
+      const result = await sendFn({ to: extracted.senderId, text });
+      const saved = await recordFn({
+        deliveryId, deliveryResult: result, deliveryClaimToken: record.delivery_claim_token,
+      });
+      if (!saved) throw Error("lease_lost");
+      return { handled: true, sent: result.sent, deliveryStatus: result.status };
+    } catch {
+      // Never roll a possibly sent message back to a retryable processing failure.
+      // The existing delivery lease will be reconciled as unknown.
+      trace("ledger.outcome_unconfirmed", socket, { correlation });
+      return { handled: false, reason: "outcome_unconfirmed" };
+    }
+  }
+  if (claimResult.action === "retry_delivery") {
+    return { ...await deliverClaim(claimResult.record, claimResult.record.reply_text), retried: true };
+  }
 
-    if (chatbotResult.errorMessage) {
-      if (trackedDeliveryId) {
-        await failFn({
-          deliveryId: trackedDeliveryId,
-          errorCode: `ai_http_${chatbotResult.status}`,
-          errorMessage: chatbotResult.errorMessage,
-          processingClaimToken: claimResult.record?.processing_claim_token,
-        });
-      } else if (!dbAvailable) {
-        releaseWebhookMessage(extracted.provider, extracted.messageId);
-      }
+  const processingClaimToken = claimResult.record.processing_claim_token;
+  if (claimResult.action !== "process_ai" || !processingClaimToken) {
+    return { handled: false, reason: "processing_lease_lost" };
+  }
+  try {
+    const aiStart = Date.now();
+    const response = await respondFn({
+      message: extracted.text, senderId: extracted.senderId, channel: extracted.channel, useGenerative: true,
+    });
+    trace("ai.complete", socket, { correlation, ai_ms: Date.now() - aiStart });
+    if (response.errorMessage) {
+      await failFn({ deliveryId, processingClaimToken, errorCode: "ai_http_" + response.status,
+        errorMessage: "AI rejected input" });
       return { handled: false, reason: "ai_rejected_input" };
     }
-
-    let deliveryRecord = null;
-    if (trackedDeliveryId) {
-      deliveryRecord = await saveAiFn({
-        deliveryId: trackedDeliveryId,
-        provider: extracted.provider,
-        detectedIntent: chatbotResult.data.intent,
-        aiSource: chatbotResult.data.source,
-        replyText: chatbotResult.data.reply,
-        processingClaimToken: claimResult.record?.processing_claim_token,
-      });
-      if (!deliveryRecord) {
-        return { handled: false, reason: "processing_lease_lost" };
-      }
-    }
-
-    const delivery = await sendFn({ to: extracted.senderId, text: chatbotResult.data.reply });
-
-    if (trackedDeliveryId) {
-      await recordFn({
-        deliveryId: trackedDeliveryId,
-        deliveryResult: delivery,
-        deliveryClaimToken: deliveryRecord.delivery_claim_token,
-      });
-    } else if (!dbAvailable && delivery.sent) {
-      completeWebhookMessage(extracted.provider, extracted.messageId);
-    }
-
-    return {
-      handled: true,
-      sent: delivery.sent,
-      intent: chatbotResult.data.intent,
-      deliveryStatus: delivery.status,
-    };
-  } catch (error) {
-    if (trackedDeliveryId) {
-      await failFn({
-        deliveryId: trackedDeliveryId,
-        errorCode: error.code || "baileys_processing_error",
-        errorMessage: error.message,
-        processingClaimToken: claimResult.record?.processing_claim_token,
-      }).catch(() => {});
-    } else if (!dbAvailable) {
-      releaseWebhookMessage(extracted.provider, extracted.messageId);
-    }
-    trace("message.failed", runtime.activeSocketId);
+    const { intent, source, reply } = response.data;
+    const record = await saveAiFn({
+      deliveryId, provider: extracted.provider, detectedIntent: intent, aiSource: source,
+      replyText: reply, processingClaimToken,
+    });
+    if (!record) return { handled: false, reason: "processing_lease_lost" };
+    return { ...await deliverClaim(record, reply), intent };
+  } catch {
+    await failFn({ deliveryId, processingClaimToken, errorCode: "baileys_processing_error",
+      errorMessage: "Baileys processing failed" }).catch(() => {});
+    trace("message.failed", socket, { correlation });
     return { handled: false, reason: "processing_error" };
   }
 }
 
 export function calculateReconnectDelayMs(attempts, statusCode) {
-  if (statusCode === DisconnectReason.restartRequired) {
+  if (!attempts && statusCode === DisconnectReason.restartRequired) {
     return 1_000;
   }
   const exp = Math.min(attempts, 5);
@@ -485,7 +489,12 @@ function scheduleReconnect(statusCode, adapters) {
   if (runtime.shuttingDown || runtime.reconnectTimer) {
     return;
   }
-  const delayMs = calculateReconnectDelayMs(runtime.reconnectAttempts, statusCode);
+  if (runtime.reconnectAttempts >= 8) {
+    runtime.status = "stopped";
+    runtime.lastError = "retry_exhausted";
+    return;
+  }
+  const delayMs = Math.round(calculateReconnectDelayMs(runtime.reconnectAttempts, statusCode) * (0.75 + Math.random()*0.25));
   runtime.reconnectAttempts += 1;
   runtime.status = "reconnecting";
   trace("reconnect.scheduled", runtime.activeSocketId, { attempt: runtime.reconnectAttempts, delayMs, code: statusCode });
@@ -500,6 +509,7 @@ function scheduleReconnect(statusCode, adapters) {
 function closeActiveSocket() {
   const active = runtime.sock;
   runtime.sock = null;
+  runtime.connectedAt = null;
   if (!active) return;
   try {
     active.ev.removeAllListeners();
@@ -514,14 +524,19 @@ function closeActiveSocket() {
   }
 }
 
-export async function startBaileysClient(adapters = {}) {
+export function startBaileysClient(adapters = {}) {
+  if (runtime.shuttingDown) return Promise.resolve(null);
+  if (!flight) flight = initialize(adapters).finally(() => { flight = null; });
+  return flight;
+}
+async function initialize(adapters) {
   const { createSocket = makeWASocket, loadAuth = useMultiFileAuthState } = adapters;
   const config = getBaileysRuntimeConfig();
   if (!config.enabled) {
     return null;
   }
 
-  if (runtime.shuttingDown || runtime.starting || ["closing", "logged_out"].includes(runtime.status) || runtime.sock) {
+  if (runtime.shuttingDown || runtime.starting || ["closing", "logged_out", "conflict"].includes(runtime.status) || runtime.sock) {
     return runtime.sock;
   }
 
@@ -537,7 +552,14 @@ export async function startBaileysClient(adapters = {}) {
     trace("startup", socketId, { default_dir: config.sessionDir === DEFAULT_SESSION_DIR,
       railway_mount_match: match, node: process.version, os: process.platform, arch: process.arch,
       uid: process.getuid?.() ?? null, pairing: config.pairingEnabled });
-    if (config.railway) {
+    const store = process.env.WHATSAPP_BAILEYS_AUTH_STORE || "file";
+    const session = process.env.WHATSAPP_BAILEYS_SESSION_ID || "default";
+    if (!["file","postgres"].includes(store) || !/^[a-zA-Z0-9_-]{1,64}$/.test(session)) {
+      runtime.status = "stopped";
+      runtime.lastError = "invalid_store";
+      return null;
+    }
+    if (config.railway && store === "file") {
       // Metadata alone cannot distinguish a mounted volume from an image directory.
       const readMounts = adapters.readMounts ?? (() => readFile("/proc/self/mountinfo", "utf8"));
       const mounts = match ? await readMounts().catch(() => "") : "";
@@ -554,7 +576,21 @@ export async function startBaileysClient(adapters = {}) {
     }
     let auth;
     try {
-      auth = await loadAuth(config.sessionDir);
+      const mockStorage = adapters.createSocket && (adapters.loadAuth || store === "file");
+      if (!mockStorage && !owner) {
+        owner = await acquireOwner(store === "file" ? "file" : "postgres:" + session, () => {
+          runtime.lastError = "owner_lost";
+          void stopBaileysClient().catch(() => {});
+        });
+        if (!owner) {
+          runtime.status = "conflict";
+          runtime.lastError = "session_owned";
+          return null;
+        }
+      }
+      auth = store === "postgres" && !adapters.loadAuth
+        ? await postgresAuth(owner.client, session, process.env.WHATSAPP_BAILEYS_AUTH_KEY, config.pairingEnabled)
+        : await loadAuth(config.sessionDir);
     } catch (error) {
       runtime.status = "stopped";
       runtime.lastError = "session_read_failed";
@@ -562,17 +598,21 @@ export async function startBaileysClient(adapters = {}) {
       return null;
     }
     if (runtime.shuttingDown) return null;
-    const { state, saveCreds } = auth;
-    if (config.railway && !config.pairingEnabled && (!state.creds.me || !state.creds.account)) {
+    const { state } = auth;
+    if ((config.railway || store === "postgres") && !config.pairingEnabled && (!state.creds.me || !state.creds.account)) {
       runtime.status = "stopped";
       runtime.lastError = "session_incomplete";
       trace("auth.incomplete", socketId);
       return null;
     }
-    const writer = createCredentialWriter(saveCreds, error => {
+    const writer = trackAuth(auth, kind => {
+      if (runtime.activeSocketId !== socketId) return;
       runtime.lastError = "session_write_failed";
-      const code = ["EACCES", "EPERM", "ENOSPC", "EROFS", "EIO"].includes(error?.code) ? error.code : "write_failed";
-      trace("auth.write_failed", socketId, { code });
+      trace("auth.write_failed", socketId, { kind });
+      if (runtime.sock) {
+        runtime.status = "stopped";
+        ending = closeActiveSocket();
+      }
     });
     runtime.credentialWriter = writer;
     // Check real write access before opening a socket or printing a pairing code.
@@ -584,12 +624,13 @@ export async function startBaileysClient(adapters = {}) {
       return null;
     }
 
+    const logger = safeLogger(socketId);
     const sock = createSocket({
       auth: {
         creds: state.creds,
-        keys: makeCacheableSignalKeyStore(state.keys, silentLogger),
+        keys: makeCacheableSignalKeyStore(writer.keys, logger),
       },
-      logger: silentLogger,
+      logger,
       markOnlineOnConnect: false,
       syncFullHistory: false,
       shouldIgnoreJid: (jid) =>
@@ -605,11 +646,13 @@ export async function startBaileysClient(adapters = {}) {
     sock.ev.on("creds.update", () => {
       if (runtime.sock !== sock) return;
       trace("creds.update", socketId, { identity: Boolean(state.creds.me), account: Boolean(state.creds.account) });
-      void writer.save();
+      void writer.save().then(() => {
+        if (runtime.sock === sock) trace("auth.saved", socketId);
+      });
     });
 
     sock.ev.on("connection.update", async (update) => {
-      if (runtime.activeSocketId !== socketId || runtime.sock !== sock) return;
+      if (runtime.activeSocketId !== socketId || runtime.sock !== sock || runtime.shuttingDown) return;
       const { connection, lastDisconnect, qr } = update;
 
       trace("connection.update", socketId, {
@@ -639,7 +682,7 @@ export async function startBaileysClient(adapters = {}) {
         }
         if (runtime.sock !== sock || runtime.shuttingDown) return;
         runtime.qrPending = false;
-        runtime.reconnectAttempts = 0;
+        // Reset the retry budget only after a stable connection.
         runtime.status = "open";
         runtime.connectedAt = new Date().toISOString();
         runtime.lastError = null;
@@ -649,21 +692,26 @@ export async function startBaileysClient(adapters = {}) {
       if (connection === "close") {
         runtime.qrPending = false;
         runtime.status = "closing";
-        closeActiveSocket();
+        const duration_ms = runtime.connectedAt ? Date.now()-Date.parse(runtime.connectedAt) : 0;
+        runtime.connectedAt = null;
+        if (duration_ms >= 60000) runtime.reconnectAttempts = 0;
+        ending = closeActiveSocket();
         const raw = lastDisconnect?.error?.output?.statusCode;
         const statusCode = /^[1-5]\d{2}$/.test(String(raw)) ? Number(raw) : null;
         runtime.lastDisconnectCode = statusCode;
         runtime.lastDisconnectAt = new Date().toISOString();
-        trace("disconnect", socketId, { code: statusCode,
+        trace("disconnect", socketId, { duration_ms, code: statusCode,
           source: ["local", "server", "transport"].includes(lastDisconnect?.initiatedBy) ? lastDisconnect.initiatedBy : "unknown",
           ...disconnectDiagnostic(lastDisconnect?.error) });
         if (statusCode === DisconnectReason.loggedOut) {
           clearReconnectTimer();
           runtime.status = "logged_out";
+          runtime.reconnectAttempts = 0;
           runtime.lastError = "logged_out";
         }
         try {
-          await writer.flush();
+          await ending;
+          await writer.flush(true);
           trace("auth.flushed", socketId, { phase: "close" });
           if (statusCode === DisconnectReason.loggedOut) return;
         } catch {
@@ -677,6 +725,11 @@ export async function startBaileysClient(adapters = {}) {
           return;
         }
 
+        if ([403,411,500].includes(statusCode)) {
+          runtime.status = "stopped";
+          runtime.lastError = "disconnect_" + statusCode;
+          return;
+        }
         if (statusCode === DisconnectReason.connectionReplaced) {
           runtime.status = "conflict";
           runtime.lastError = "connection_replaced";
@@ -690,21 +743,35 @@ export async function startBaileysClient(adapters = {}) {
     });
 
     sock.ev.on("messages.upsert", async ({ messages, type }) => {
-      if (type !== "notify") return;
+      if (type !== "notify" || !Array.isArray(messages)) return;
+      const current = () => runtime.sock === sock && runtime.status === "open" && !runtime.shuttingDown;
+      const accepted = [];
       for (const msg of messages) {
-        if (runtime.sock !== sock || runtime.activeSocketId !== socketId || runtime.shuttingDown) return;
-        try {
-          await handleBaileysIncomingMessage(msg, { sock });
-        } catch {
-          // A retry may have sent successfully even if recording its outcome failed.
-          trace("message.failed", socketId);
-        }
+        if (!current()) break;
+        stats.received++;
+        const item = extractIncomingBaileysMessage(msg, { maxAgeSeconds: config.maxMessageAgeSeconds });
+        if (!item.accept) continue;
+        const deadline = Date.now() + 30000;
+        const job = inbox.add(item.senderId, () => current() && Date.now() <= deadline &&
+          handleBaileysIncomingMessage(msg, { ...adapters.messageDeps, sock, deadline }));
+        if (!job) { stats.dropped++; continue; }
+        accepted.push(job.catch(() => trace("message.failed", socketId)));
       }
+      trace("inbox", socketId, { ...stats, depth: inbox.depth });
+      await Promise.all(accepted);
     });
 
     return sock;
   } catch (error) {
-    if (error?.output?.statusCode === DisconnectReason.loggedOut) {
+    const code = error?.output?.statusCode;
+    if ([403,411,440,500].includes(code)) {
+      runtime.status = code === 440 ? "conflict" : "stopped";
+      runtime.lastError = "startup_" + code;
+      runtime.lastDisconnectCode = code;
+      trace("startup.rejected", socketId, { code });
+      return null;
+    }
+    if (code === DisconnectReason.loggedOut) {
       runtime.status = "logged_out";
       runtime.lastError = "logged_out";
       runtime.lastDisconnectCode = DisconnectReason.loggedOut;
@@ -723,6 +790,10 @@ export async function startBaileysClient(adapters = {}) {
     return null;
   } finally {
     runtime.starting = false;
+    if (!runtime.sock && !runtime.reconnectTimer && !runtime.shuttingDown) {
+      owner?.release();
+      owner = null;
+    }
   }
 }
 
@@ -731,12 +802,22 @@ export async function stopBaileysClient(signal) {
   runtime.shuttingDown = true;
   clearReconnectTimer();
   runtime.qrPending = false;
+  runtime.status = "stopping";
+  await flight;
   await closeActiveSocket();
-  if (runtime.credentialWriter) {
-    await runtime.credentialWriter.flush();
-    trace("auth.flushed", runtime.activeSocketId, { phase: "shutdown" });
+  await ending;
+  await inbox.drain();
+  await outbound.drain();
+  try {
+    if (runtime.credentialWriter) {
+      await runtime.credentialWriter.flush(true);
+      trace("auth.flushed", runtime.activeSocketId, { phase: "shutdown" });
+    }
+  } finally {
+    owner?.release();
+    owner = null;
+    runtime.status = "stopped";
   }
-  runtime.status = "stopped";
 }
 
 export function resetBaileysRuntimeForTest() {

@@ -260,3 +260,7 @@ npm.cmd run db:verify  # Memverifikasi 9 tabel aplikasi, sequence invoice, forei
 ## Migration 013 — email pemulihan
 
 Kolom nullable users.email dan users.email_verified_at menjaga kompatibilitas akun lama. Email disimpan trim/lowercase dengan indeks unik lower(email). Nomor telepon dipertahankan. Tabel email_verification_codes menyimpan alamat pending, user_id, hash scrypt, waktu penerbitan/kedaluwarsa/pemakaian, dan jumlah percobaan. Tabel password_reset_codes tetap terpisah; kode kanal lama dibatalkan saat migrasi. RLS diaktifkan pada tabel baru. Owner PostgreSQL dapat melewati RLS default; hak runtime production tetap diaudit pada Fase 4.
+
+## Auth Baileys opsional
+
+[Migrasi 017](../backend/src/database/migrations/017_baileys_auth.sql) menambah baileys_auth: session_id (PK), snapshot bytea terenkripsi, updated_at. RLS default-deny, akses backend sebagai pemilik tabel. Bukan bagian backup kasir. [Batas dan konfigurasi](./baileys-stability-report.md).
