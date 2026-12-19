@@ -130,6 +130,10 @@
   36% { transform: translate(-50%, -.5%) rotate(-98deg); animation-timing-function: cubic-bezier(.25, .5, .3, 1); }
   100% { transform: translate(-81.8%, -1.1%) rotate(-114deg); }
 }
+/* Back from the recovery page while locked: the egg drops in whole, breaks on the first impact and the cap rolls off
+   to the left (same fall as above, started on landing; no rocking). */
+.login-egg[data-back] { animation: login-egg-drop 1.2s .27s both; }
+.login-egg[data-back][data-crack="3"] .login-egg-half { animation-delay: .8s; }
 .login-egg { container-type: inline-size; }
 .login-shard {
   position: absolute; left: 50%; top: 42%; width: var(--s); aspect-ratio: 1; pointer-events: none;

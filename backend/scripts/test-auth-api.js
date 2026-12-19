@@ -30,12 +30,14 @@ try {
   await pool.query("INSERT INTO users (username, display_name, password_hash) VALUES ('ibu', 'Ibu Uji', $1)", [await hashPassword("rahasia-lama")]);
 
   const { app } = await import("../src/server.js");
+  app.set("trust proxy", true); // lets the test act as different devices via X-Forwarded-For
+  let device = "10.0.0.1";
   server = app.listen(0, "127.0.0.1");
   await once(server, "listening");
   const base = "http://127.0.0.1:" + server.address().port;
 
   async function call(path, { method = "GET", body, cookie } = {}) {
-    const headers = {};
+    const headers = { "X-Forwarded-For": device };
     if (body !== undefined) headers["Content-Type"] = "application/json";
     if (cookie) headers.Cookie = cookie;
     const response = await fetch(base + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -109,6 +111,11 @@ try {
   assert.equal(locked.status, 429, "locked after 3 failures, even with the right password");
   assert.ok(locked.retryAfter > 590 && locked.retryAfter <= 600);
   assert.equal(locked.body.data.retryAfter, locked.retryAfter);
+  const otherName = await call("/api/auth/login", { method: "POST", body: { username: "nasikah2", password: "x" } });
+  assert.equal(otherName.status, 429, "changing the username on the same device doesn't start the count over");
+  device = "10.0.0.2";
+  assert.equal((await call("/api/auth/login", { method: "POST", body: { username: "nasikah", password: "rahasia-baru" } })).status, 429,
+    "the account stays locked from another device");
 
   await pool.query("INSERT INTO users (username, display_name, password_hash) VALUES ('keluar', 'Keluar', $1)", [await hashPassword("rahasia-keluar")]);
   const leaving = (await call("/api/auth/login", { method: "POST", body: { username: "keluar", password: "rahasia-keluar" } })).cookie;

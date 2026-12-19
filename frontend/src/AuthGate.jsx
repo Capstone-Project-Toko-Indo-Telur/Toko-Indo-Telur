@@ -186,6 +186,7 @@ function LoginPage({ signIn, notice: initialNotice }) {
   const [crack, setCrack] = useState(0)
   const [lockUntil, setLockUntil] = useState(0)
   const [eggRound, setEggRound] = useState(0) // a new egg drops in once the lockout ends
+  const [eggBack, setEggBack] = useState(false) // back on the login side while locked: the broken egg drops in again
   const lockWait = Math.max(0, Math.ceil((lockUntil - now) / 1000))
   const eggLevel = lockUntil ? 3 : crack
 
@@ -217,6 +218,7 @@ function LoginPage({ signIn, notice: initialNotice }) {
 
   function hitEgg({ attemptsLeft, retryAfter }) {
     if (retryAfter) {
+      setEggBack(false)
       setLockUntil(Date.now() + retryAfter * 1000)
       setNow(Date.now())
       return
@@ -241,6 +243,7 @@ function LoginPage({ signIn, notice: initialNotice }) {
       } else setSide(nextSide)
     }
     if (nextMode === 'reset') { setCode(''); setVerified(false) }
+    if (nextMode !== 'login') setEggBack(true)
     setMode(nextMode)
     setError('')
     setNotice(message)
@@ -345,7 +348,7 @@ function LoginPage({ signIn, notice: initialNotice }) {
 
   const usernameField = (
     <label>Username
-      <input name="username" value={username} onChange={(event) => { setUsername(event.target.value); if (!lockUntil) setCrack(0) }}
+      <input name="username" value={username} onChange={event => setUsername(event.target.value)}
         autoComplete="username" autoCapitalize="none" spellCheck="false" required autoFocus={!offlineAuth && mode !== 'reset'} readOnly={mode === 'reset'} />
     </label>
   )
@@ -354,14 +357,14 @@ function LoginPage({ signIn, notice: initialNotice }) {
     <div className="login-page">
       <div ref={card} className="login-card" style={panelShapes} data-side={side} data-sweeping={sweeping || undefined}>
       <section className="login-brand" aria-hidden="true">
-        {side === 'left' ? <div key={eggRound} ref={egg} className="login-egg" data-crack={eggLevel || undefined}>
+        {side === 'left' ? <div key={eggRound} ref={egg} className="login-egg" data-crack={eggLevel || undefined} data-back={(eggBack && eggLevel === 3) || undefined}>
           {/* 2nd try: the shell splits along a zigzag; 3rd: it breaks apart in a burst of shards. */}
           {eggLevel >= 2 && <><span className="login-egg-half" /><span className="login-egg-half login-egg-top" /></>}
           {/* 1st try: a hairline crack along the middle of the zigzag the shell later splits on (same points as the clip). */}
           {eggLevel === 1 && <svg className="login-crack" viewBox="0 0 100 100" preserveAspectRatio="none">
             <path pathLength="100" d="M21 48L30 39L39 47L48 37L57 49L65 38L74 47L83 37M48 37L46 31M57 49L59 55M74 47L77 52" />
           </svg>}
-          {eggLevel === 3 && EGG_SHARDS.map((style, i) => <span key={i} className={'login-shard' + (i % 3 ? '' : ' login-shard-in')} style={style} />)}
+          {eggLevel === 3 && !eggBack && EGG_SHARDS.map((style, i) => <span key={i} className={'login-shard' + (i % 3 ? '' : ' login-shard-in')} style={style} />)}
         </div> : <div className="login-eyes"><RecoveryEye name="eye-l" /><RecoveryEye name="eye-r" flip /></div>}
         <p className="login-store">{storeName}</p>
         <p className="login-tagline">{side === 'left' && eggLevel === 3 ? <>Ups, telurnya pecah.<br />Tunggu sebentar, ya.</> : side === 'left'
