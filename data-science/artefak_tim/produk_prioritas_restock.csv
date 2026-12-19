@@ -1,0 +1,46 @@
+urutan_prioritas,product_id,nama_produk,satuan,stok_akhir,laju_harian_30_hari,laju_harian_total,hari_cukup_30_hari,hari_cukup_total,nota_30_hari,kelompok_prioritas,status_chatbot,usulan_jumlah_pesan,tanggal_acuan,label_data
+1,21,Bubuk Vanili Bulat,pak,34.0,9.97,5.96,3.4,5.7,26,Prioritas 1,menipis,36,2026-12-03,DUMMY
+2,16,Tepung Ketan Rose Brand,dus,43.0,8.43,5.52,5.1,7.8,44,Prioritas 1,menipis,17,2026-12-03,DUMMY
+3,8,Indomie Kari Ayam,dus,29.0,5.1,4.79,5.7,6.1,30,Prioritas 1,menipis,7,2026-12-03,DUMMY
+4,12,Indomie Cabe Ijo,dus,9.0,2.2,1.34,4.1,6.7,11,Pantau,menipis,7,2026-12-03,DUMMY
+5,7,Ketan Cap Udang,karung,6.0,1.1,1.04,5.5,5.7,11,Pantau,menipis,2,2026-12-03,DUMMY
+6,11,Indomie Soto Lamongan,dus,60.0,8.57,4.78,7.0,12.6,48,Aman,tersedia,0,2026-12-03,DUMMY
+7,33,Apollo Blueberry,dus,55.0,7.37,4.83,7.5,11.4,39,Aman,tersedia,0,2026-12-03,DUMMY
+8,43,Kacang Hijau Kupas,karung,12.0,1.6,1.59,7.5,7.6,17,Aman,tersedia,0,2026-12-03,DUMMY
+9,6,Beras Berlian 10 kg,karung,37.0,4.8,3.26,7.7,11.4,47,Aman,tersedia,0,2026-12-03,DUMMY
+10,3,Beras Ayam Jantan 25 kg,karung,12.0,1.53,0.92,7.8,13.0,12,Aman,tersedia,0,2026-12-03,DUMMY
+11,18,Kanji Rose Brand (karung),karung,13.0,1.6,1.08,8.1,12.1,17,Aman,tersedia,0,2026-12-03,DUMMY
+12,45,Telur Ayam 1 Rak,rak,44.0,4.87,4.29,9.0,10.3,23,Aman,tersedia,0,2026-12-03,DUMMY
+13,20,Creamylatte,dus,9.0,0.97,0.46,9.3,19.8,5,Aman,tersedia,0,2026-12-03,DUMMY
+14,4,Beras Ayam Jantan 10 kg,karung,55.0,5.6,4.56,9.8,12.1,55,Aman,tersedia,0,2026-12-03,DUMMY
+15,24,Nipis Madu 330 ml,dus,75.0,7.43,9.06,10.1,8.3,45,Aman,tersedia,0,2026-12-03,DUMMY
+16,15,Tepung Tapioka P.Tani,dus,56.0,5.47,4.6,10.2,12.2,29,Aman,tersedia,0,2026-12-03,DUMMY
+17,10,Indomie Seblak,dus,52.0,5.03,6.42,10.3,8.1,27,Aman,tersedia,0,2026-12-03,DUMMY
+18,35,Kenji,dus,33.0,3.17,2.97,10.4,11.1,15,Aman,tersedia,0,2026-12-03,DUMMY
+19,27,Sohun Srimpi,karung,16.0,1.53,1.27,10.4,12.6,16,Aman,tersedia,0,2026-12-03,DUMMY
+20,31,Apollo Pandan,dus,76.0,7.2,9.27,10.6,8.2,42,Aman,tersedia,0,2026-12-03,DUMMY
+21,29,Haan,dus,35.0,3.3,3.28,10.6,10.7,21,Aman,tersedia,0,2026-12-03,DUMMY
+22,13,Minyak Goreng Sunco 2 Liter,dus,164.0,15.43,12.96,10.6,12.7,82,Aman,tersedia,0,2026-12-03,DUMMY
+23,17,Kanji Rose Brand (dus),dus,36.0,3.2,2.6,11.2,13.8,17,Aman,tersedia,0,2026-12-03,DUMMY
+24,40,Teh Tarik,dus,28.0,2.43,2.91,11.5,9.6,11,Aman,tersedia,0,2026-12-03,DUMMY
+25,9,Indomie Rendang,dus,21.0,1.57,1.54,13.4,13.6,9,Aman,tersedia,0,2026-12-03,DUMMY
+26,30,Collagena,dus,32.0,2.37,1.98,13.5,16.2,11,Aman,tersedia,0,2026-12-03,DUMMY
+27,37,Le Minerale 1500 ml,dus,93.0,5.8,5.74,16.0,16.2,29,Aman,tersedia,0,2026-12-03,DUMMY
+28,28,Naraya Soya,dus,59.0,3.57,4.57,16.5,12.9,24,Aman,tersedia,0,2026-12-03,DUMMY
+29,22,Asam Jawa Cap Kepala Udang,pak,115.0,6.83,6.83,16.8,16.8,17,Aman,tersedia,0,2026-12-03,DUMMY
+30,26,Orange Water,dus,107.0,5.4,6.81,19.8,15.7,26,Aman,tersedia,0,2026-12-03,DUMMY
+31,5,Beras Berlian 25 kg,karung,38.0,1.9,2.19,20.0,17.4,20,Aman,tersedia,0,2026-12-03,DUMMY
+32,1,Gula KTM 25 kg,karung,61.0,2.8,3.77,21.8,16.2,36,Aman,tersedia,0,2026-12-03,DUMMY
+33,23,Nissin Crispy Crackers,dus,22.0,1.57,1.09,14.0,20.2,9,Stok longgar,tersedia,0,2026-12-03,DUMMY
+34,38,Le Minerale Mini,dus,20.0,1.4,1.22,14.3,16.4,10,Stok longgar,tersedia,0,2026-12-03,DUMMY
+35,41,Energen Kacang Hijau,dus,27.0,1.73,2.48,15.6,10.9,10,Stok longgar,tersedia,0,2026-12-03,DUMMY
+36,2,Gula RMI,karung,18.0,1.13,1.08,15.9,16.7,14,Stok longgar,tersedia,0,2026-12-03,DUMMY
+37,32,Apollo Cokelat,dus,41.0,2.37,2.99,17.3,13.7,12,Stok longgar,tersedia,0,2026-12-03,DUMMY
+38,44,Buavita Jambu,dus,23.0,1.23,1.74,18.6,13.2,8,Stok longgar,tersedia,0,2026-12-03,DUMMY
+39,25,Teh Pucuk,dus,24.0,1.27,1.62,18.9,14.8,10,Stok longgar,tersedia,0,2026-12-03,DUMMY
+40,19,Coffeemix,dus,48.0,2.2,4.13,21.8,11.6,10,Stok longgar,tersedia,0,2026-12-03,DUMMY
+41,14,Tepung Beras,dus,34.0,1.4,1.29,24.3,26.4,7,Stok longgar,tersedia,0,2026-12-03,DUMMY
+42,36,Sirup DHT,dus,26.0,1.0,0.71,26.0,36.6,5,Stok longgar,tersedia,0,2026-12-03,DUMMY
+43,39,Roma Kelapa,dus,20.0,0.67,0.33,30.0,60.0,4,Stok longgar,tersedia,0,2026-12-03,DUMMY
+44,42,Energen Cokelat,dus,26.0,0.87,1.04,30.0,24.9,4,Stok longgar,tersedia,0,2026-12-03,DUMMY
+45,34,Krupuk Unyil,ball,5.0,0.1,0.28,50.0,18.0,1,Stok longgar,tersedia,0,2026-12-03,DUMMY

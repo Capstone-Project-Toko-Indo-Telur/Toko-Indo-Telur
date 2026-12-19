@@ -1,17 +1,23 @@
-"""Hitung urutan produk dari total penjualan dan pelanggan dari frekuensi nota.
+"""Hitung urutan produk dari jumlah nota dan pelanggan dari frekuensi nota.
 
 Script ini memakai library standar Python saja. Data dibaca dari file CSV
-dummy di folder data-science/data, lalu produk diurutkan dari total quantity terjual dan pelanggan
-dari jumlah nota selama rentang hari yang dipilih.
+dummy di folder data-science/data. Produk diurutkan berjenjang dari jumlah nota
+30 hari terakhir, jumlah nota total histori, nilai rupiah 30 hari, dan penjualan
+terakhir. Pelanggan diurutkan dari jumlah nota selama rentang hari yang dipilih.
+
+Aturan lengkap ada di algoritma-urutan-produk-pelanggan.md. Hasil produk dapat
+dicocokkan dengan artefak notebook melalui --periksa-artefak.
 
 Contoh menjalankan dari root repository.
     python data-science/hitung_ranking.py
-    python data-science/hitung_ranking.py --hari 90 --top 10
+    python data-science/hitung_ranking.py --top 10
+    python data-science/hitung_ranking.py --periksa-artefak data-science/artefak_tim/produk_urutan_halaman.csv
 """
 
 import argparse
 import csv
 import os
+import re
 import sys
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
@@ -39,6 +45,9 @@ def parse_tanggal(nilai):
         return None
     if teks.endswith("Z"):
         teks = teks[:-1] + "+00:00"
+    elif re.search(r"[+-]\d{2}$", teks) and (" " in teks or "T" in teks):
+        # Format seperti 2026-09-05 08:49:27+08 dilengkapi menjadi +08:00.
+        teks += ":00"
     hasil = datetime.fromisoformat(teks)
     if hasil.tzinfo is None:
         hasil = hasil.replace(tzinfo=timezone.utc)
@@ -58,9 +67,45 @@ def angka(nilai):
         return 0.0
 
 
+def kunci_id(nilai):
+    """Id angka diurutkan sebagai angka, selain itu sebagai teks."""
+    teks = str(nilai)
+    return (0, int(teks), "") if teks.isdigit() else (1, 0, teks)
+
+
+def periksa_artefak(jalur, urutan_produk):
+    """Bandingkan urutan hasil hitung dengan kolom peringkat_usulan pada artefak."""
+    with open(jalur, newline="", encoding="utf-8-sig") as berkas:
+        baris_artefak = list(csv.DictReader(berkas))
+    dari_artefak = [
+        str(b["product_id"])
+        for b in sorted(baris_artefak, key=lambda b: int(b["peringkat_usulan"]))
+    ]
+    dari_hitung = [b["id"] for b in urutan_produk]
+    if len(dari_artefak) != len(dari_hitung):
+        print(
+            "Pemeriksaan artefak: jumlah produk berbeda ({0} pada artefak, {1} pada hitungan).".format(
+                len(dari_artefak), len(dari_hitung)
+            )
+        )
+        return False
+    beda = [i + 1 for i, (a, b) in enumerate(zip(dari_artefak, dari_hitung)) if a != b]
+    if beda:
+        print(
+            "Pemeriksaan artefak: {0} dari {1} posisi berbeda, pertama pada peringkat {2}.".format(
+                len(beda), len(dari_hitung), beda[0]
+            )
+        )
+        return False
+    print(
+        "Pemeriksaan artefak: urutan sama untuk {0} dari {0} produk.".format(len(dari_hitung))
+    )
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser(
-        description="Urutkan produk dari total penjualan dan pelanggan dari frekuensi nota."
+        description="Urutkan produk dari jumlah nota dan pelanggan dari frekuensi nota."
     )
     parser.add_argument(
         "--data-dir",
@@ -68,10 +113,16 @@ def main():
         help="Folder berisi file CSV dummy. Bawaan data-science/data.",
     )
     parser.add_argument(
+        "--hari-produk",
+        type=int,
+        default=30,
+        help="Jendela terkini untuk produk dalam hari kalender, termasuk tanggal acuan. Bawaan 30.",
+    )
+    parser.add_argument(
         "--hari",
         type=int,
         default=90,
-        help="Rentang hari ke belakang yang dihitung. Bawaan 90.",
+        help="Rentang hari ke belakang untuk pelanggan. Bawaan 90.",
     )
     parser.add_argument(
         "--top",
@@ -83,6 +134,11 @@ def main():
         "--tanggal-acuan",
         default=None,
         help="Tanggal acuan format YYYY-MM-DD. Bawaan tanggal transaksi terakhir.",
+    )
+    parser.add_argument(
+        "--periksa-artefak",
+        default=None,
+        help="Jalur produk_urutan_halaman.csv untuk dicocokkan dengan hasil hitung produk.",
     )
     args = parser.parse_args()
 
@@ -120,29 +176,36 @@ def main():
         acuan = parse_tanggal(args.tanggal_acuan)
     else:
         acuan = max(nota["tanggal"] for nota in nota_valid.values())
-    batas = acuan - timedelta(days=args.hari)
 
-    nota_dalam_rentang = {
+    # Produk: histori sampai akhir tanggal acuan, jendela terkini N hari kalender.
+    akhir_hari = acuan.replace(hour=23, minute=59, second=59, microsecond=999999)
+    awal_produk = acuan.replace(
+        hour=0, minute=0, second=0, microsecond=0
+    ) - timedelta(days=args.hari_produk - 1)
+    nota_histori = {
         nota_id: nota
         for nota_id, nota in nota_valid.items()
-        if batas <= nota["tanggal"] <= acuan
+        if nota["tanggal"] <= akhir_hari
     }
 
-    # Skor utama produk adalah total quantity terjual. Jumlah nota berbeda
-    # hanya dipakai sebagai tie breaker jika total quantity sama.
-    nota_per_produk = defaultdict(set)
+    # Urutan produk berjenjang: nota 30 hari, nota total, nilai 30 hari,
+    # penjualan terakhir, nama A-Z, id. Kuantitas tidak dipakai.
+    nota_total_produk = defaultdict(set)
+    nota_terbaru_produk = defaultdict(set)
+    nilai_terbaru = defaultdict(float)
     terakhir_produk = {}
-    jumlah_barang = defaultdict(float)
     for baris in item:
         nota_id = str(baris.get("transaction_id") or "")
         produk_id = str(baris.get("product_id") or "")
-        if nota_id not in nota_dalam_rentang or not produk_id:
+        if nota_id not in nota_histori or not produk_id:
             continue
-        nota_per_produk[produk_id].add(nota_id)
-        jumlah_barang[produk_id] += angka(baris.get("quantity"))
-        tanggal = nota_dalam_rentang[nota_id]["tanggal"]
+        tanggal = nota_histori[nota_id]["tanggal"]
+        nota_total_produk[produk_id].add(nota_id)
         if produk_id not in terakhir_produk or tanggal > terakhir_produk[produk_id]:
             terakhir_produk[produk_id] = tanggal
+        if tanggal >= awal_produk:
+            nota_terbaru_produk[produk_id].add(nota_id)
+            nilai_terbaru[produk_id] += angka(baris.get("subtotal"))
 
     ranking_produk = []
     for baris in produk:
@@ -151,22 +214,33 @@ def main():
         produk_id = str(baris.get("id") or "")
         ranking_produk.append(
             {
+                "id": produk_id,
                 "nama": (baris.get("name") or "").strip(),
                 "satuan": (baris.get("unit") or "").strip(),
-                "frekuensi": len(nota_per_produk.get(produk_id, set())),
+                "nota_30": len(nota_terbaru_produk.get(produk_id, set())),
+                "nota_total": len(nota_total_produk.get(produk_id, set())),
+                "nilai_30": nilai_terbaru.get(produk_id, 0.0),
                 "terakhir": terakhir_produk.get(produk_id),
-                "jumlah_barang": jumlah_barang.get(produk_id, 0.0),
             }
         )
     ranking_produk.sort(
         key=lambda x: (
-            -x["jumlah_barang"],
-            -x["frekuensi"],
+            -x["nota_30"],
+            -x["nota_total"],
+            -x["nilai_30"],
             -(x["terakhir"].timestamp() if x["terakhir"] else 0),
             x["nama"].lower(),
+            kunci_id(x["id"]),
         )
     )
 
+    # Pelanggan: jumlah nota dalam rentang hari ke belakang dari tanggal acuan.
+    batas = acuan - timedelta(days=args.hari)
+    nota_dalam_rentang = {
+        nota_id: nota
+        for nota_id, nota in nota_valid.items()
+        if batas <= nota["tanggal"] <= acuan
+    }
     nota_per_pelanggan = defaultdict(int)
     terakhir_pelanggan = {}
     total_belanja = defaultdict(float)
@@ -202,26 +276,27 @@ def main():
     )
 
     print(
-        "Rentang hitung {0} hari sampai {1}. Nota yang dihitung {2} dari {3}.".format(
-            args.hari,
+        "Tanggal acuan {0}. Produk: {1} hari kalender terakhir. Pelanggan: {2} hari. "
+        "Nota valid {3}.".format(
             acuan.date().isoformat(),
-            len(nota_dalam_rentang),
+            args.hari_produk,
+            args.hari,
             len(nota_valid),
         )
     )
     print()
-    print("Produk dengan total penjualan terbesar")
+    print("Produk dengan jumlah nota terbanyak (30 hari, lalu total histori)")
     for nomor, baris in enumerate(ranking_produk[: args.top], start=1):
         terakhir = baris["terakhir"].date().isoformat() if baris["terakhir"] else "-"
         print(
-            "{0}. {1} | total {2:g} {3} | {4} nota | terakhir {5}".format(
+            "{0}. {1} | {2} nota 30 hari | {3} nota total | nilai 30 hari Rp{4:,.0f} | terakhir {5}".format(
                 nomor,
                 baris["nama"],
-                baris["jumlah_barang"],
-                baris["satuan"],
-                baris["frekuensi"],
+                baris["nota_30"],
+                baris["nota_total"],
+                baris["nilai_30"],
                 terakhir,
-            )
+            ).replace(",", ".")
         )
     print()
     print("Pelanggan paling sering membeli")
@@ -236,6 +311,11 @@ def main():
                 baris["total"],
             ).replace(",", ".")
         )
+
+    if args.periksa_artefak:
+        print()
+        if not periksa_artefak(args.periksa_artefak, ranking_produk):
+            return 2
     return 0
 
 

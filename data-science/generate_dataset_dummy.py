@@ -34,16 +34,16 @@ from pathlib import Path
 # PARAMETER (asumsi pembuatan data; ubah di sini, catat di data card)
 # ----------------------------------------------------------------------------
 SEED = 42
-N_TRANSACTIONS = 150
+N_TRANSACTIONS = 900                         # ~10 nota/hari x 90 hari
 N_CUSTOMERS = 12
-START_DATE = datetime(2026, 11, 19)          # tanggal transaksi pertama
+START_DATE = datetime(2026, 9, 5)            # tanggal transaksi pertama (histori 90 hari)
 END_DATE = datetime(2026, 12, 3)             # tanggal transaksi terakhir
 HOUR_RANGE = (7, 16)                         # jam transaksi (WITA)
 ITEMS_PER_NOTA = list(range(1, 9))           # 1 sampai 8 item
 ITEMS_PER_NOTA_WEIGHTS = [20, 22, 18, 14, 10, 8, 5, 3]
 MARGIN_RANGE = (0.05, 0.15)                  # margin harga jual atas harga acuan
 N_PRICE_CHANGES = 2                          # jumlah produk yang harganya berubah
-PRICE_CHANGE_DATE = datetime(2026, 11, 26, 8, 0)
+PRICE_CHANGE_DATE = datetime(2026, 10, 20, 8, 0)   # di dalam rentang data
 PRICE_CHANGE_FACTOR = Decimal("1.04")
 FULFILLMENT = ["delivered", "ready", "draft"]
 FULFILLMENT_WEIGHTS = [85, 10, 5]
@@ -53,16 +53,18 @@ PAYMENT_DELIVERED_WEIGHTS = [65, 30, 5]
 PAYMENT_METHODS = ["cash", "transfer"]
 PAYMENT_METHOD_WEIGHTS = [60, 40]
 PAID_AT_MAX_DELAY_HOURS = 36
-PAID_AT_CAP = datetime(2026, 12, 5, 8, 0)    # paid_at tidak melewati tanggal ini
+PAID_AT_CAP = END_DATE + timedelta(days=2, hours=8)   # paid_at tidak melewati tanggal ini (END_DATE + 2 hari)
 POPULARITY_SIGMA = 0.8                       # sebaran popularitas (lognormal)
 STAPLE_CATEGORIES = {"Beras", "Gula", "Minyak", "Mi instan", "Telur"}
 STAPLE_BOOST = 1.5
+TREND_SIGMA = 0.8                            # tren popularitas per produk (naik/turun sepanjang periode)
 
 # --- Pergerakan stok (stock_movements): ASUMSI tim, bukan dari pemilik ---
 RESTOCK_INTERVAL_DAYS = 7                    # jadwal restock kira-kira mingguan
 RESTOCK_JITTER_DAYS = 1                      # geser acak +/- hari dari jadwal
 RESTOCK_HOUR = 6                             # restock pagi, sebelum transaksi pertama (07.00)
-SAFETY_FACTOR_RANGE = (1.1, 1.8)             # kelebihan stok atas kebutuhan satu interval
+SAFETY_FACTOR_RANGE = (1.1, 2.5)             # kelebihan stok atas kebutuhan satu interval (stok pengaman beragam)
+RESTOCK_PHASE_RANGE = (1, 7)                 # fase restock pertama per produk (hari ke-), agar tidak serempak
 INITIAL_LOTS = 2                             # stok awal minimum (dalam jumlah lot)
 LOT_SIZE = {"karung": 5, "dus": 10, "pak": 10, "ball": 5, "rak": 10}
 
@@ -207,6 +209,9 @@ def build(rng):
             w *= STAPLE_BOOST
         weights.append(w)
 
+    # tren popularitas per produk: bobot dikali exp(tren x (posisi waktu - 0.5)); simetris, tanpa produk pilihan
+    trend = [rng.gauss(0, TREND_SIGMA) for _ in products]
+
     # --- customers (fiktif) ---
     customers = []
     for i in range(1, N_CUSTOMERS + 1):
@@ -247,7 +252,9 @@ def build(rng):
         # 'partial' historis: paid_at kosong (sah menurut skema)
 
         k = rng.choices(ITEMS_PER_NOTA, weights=ITEMS_PER_NOTA_WEIGHTS)[0]
-        pool, w = list(range(len(products))), weights[:]
+        frac = (dt - START_DATE.replace(tzinfo=WITA)).total_seconds() / ((END_DATE - START_DATE).total_seconds() + 86400)
+        pool = list(range(len(products)))
+        w = [weights[j] * math.exp(trend[j] * (frac - 0.5)) for j in pool]
         chosen = []
         for _ in range(k):
             j = rng.choices(range(len(pool)), weights=w)[0]
@@ -337,16 +344,19 @@ def build_stock(products, transactions, items):
             continue
         sales.setdefault(it["product_id"], []).append((t["created_at"], t["id"], it["id"], it["qty"]))
 
+    total_demand = {pid: sum((q for (_, _, _, q) in v), Decimal(0)) for pid, v in sales.items()}
     events, seq = [], 0
     for p in products:
         pid = p["id"]
         lot = LOT_SIZE[unit[pid]]
-        days, k = [0], 1
+        phase = rng.randint(*RESTOCK_PHASE_RANGE)     # fase tiap produk berbeda (tidak serempak)
+        days, k = [0], 0
         while True:
-            d = RESTOCK_INTERVAL_DAYS * k + rng.randint(-RESTOCK_JITTER_DAYS, RESTOCK_JITTER_DAYS)
+            d = max(1, phase + RESTOCK_INTERVAL_DAYS * k + rng.randint(-RESTOCK_JITTER_DAYS, RESTOCK_JITTER_DAYS))
             if d > n_days - 1:
                 break
-            days.append(d)
+            if d > days[-1]:
+                days.append(d)
             k += 1
         times = [(START_DATE + timedelta(days=d, hours=RESTOCK_HOUR, minutes=rng.randint(0, 59),
                                          seconds=rng.randint(0, 59))).replace(tzinfo=WITA) for d in days]
@@ -356,7 +366,13 @@ def build_stock(products, transactions, items):
             t1 = times[i + 1] if i + 1 < len(times) else None
             demand = sum((q for (c, _, _, q) in ps if c >= t0 and (t1 is None or c < t1)), Decimal(0))
             factor = Decimal(str(round(rng.uniform(*SAFETY_FACTOR_RANGE), 3)))
-            need = demand * factor - stock
+            plan = demand
+            if t1 is None:
+                # restock terakhir: periode berikutnya belum teramati, jadi dimensikan untuk SATU interval penuh
+                # berdasarkan laju rata-rata produk (bukan hanya sisa hari sampai END_DATE)
+                forecast = total_demand.get(pid, Decimal(0)) / n_days * RESTOCK_INTERVAL_DAYS
+                plan = max(demand, Decimal(str(round(forecast, 3))))
+            need = plan * factor - stock
             if i == 0:
                 need = max(need, Decimal(lot * INITIAL_LOTS))
             amount = Decimal(math.ceil(need / lot) * lot) if need > 0 else Decimal(0)
@@ -422,7 +438,7 @@ def main():
     movements, final_stock = build_stock(products, transactions, items)
     validate_stock(products, transactions, items, movements, final_stock)
 
-    created = datetime(2026, 11, 19, 8, 0, tzinfo=WITA)
+    created = (START_DATE - timedelta(days=1)).replace(hour=8, minute=0, tzinfo=WITA)   # sebelum transaksi pertama
     # stock = stok akhir hasil stock_movements (stok hanya berubah lewat tabel itu)
     p_rows = [[p["id"], p["sku"], p["name"], "Data dummy", p["category"],
                fmt2(p["price_new"]), fmt3(final_stock[p["id"]]), p["unit"], "true",
@@ -468,6 +484,7 @@ def main():
     print("  item per nota   : rata-rata %.2f" % (len(items) / len(transactions)))
     print("  pergerakan stok :", dict(Counter(m["type"] for m in movements)),
           "| produk berstok akhir 0:", sum(1 for v in final_stock.values() if v == 0))
+    assert min(t["dt"] for t in transactions) > created, "products.created_at harus sebelum transaksi pertama"
     print("  Semua pengecekan skema LOLOS. Seluruh data DUMMY.")
 
 

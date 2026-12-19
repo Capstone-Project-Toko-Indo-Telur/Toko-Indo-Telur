@@ -1,0 +1,25 @@
+file,kolom,arti,tipe
+produk_urutan_halaman.csv,product_id,ID produk (sama dengan products.id),bilangan bulat
+produk_urutan_halaman.csv,nama_produk,Nama produk,teks
+produk_urutan_halaman.csv,satuan,"Satuan jual produk (dus, karung, pak, ball, rak)",teks
+produk_urutan_halaman.csv,peringkat_usulan,Urutan tampil yang diusulkan (1 = paling atas); tidak ada nilai kembar,bilangan bulat
+produk_urutan_halaman.csv,nota_30_hari,Jumlah nota non-draft berbeda yang memuat produk pada 30 hari terakhir,bilangan bulat
+produk_urutan_halaman.csv,nota_total,Jumlah nota non-draft berbeda yang memuat produk pada seluruh histori,bilangan bulat
+produk_urutan_halaman.csv,nilai_30_hari,"Jumlah nilai rupiah (subtotal) produk pada nota non-draft 30 hari terakhir, dibulatkan ke rupiah; pemecah seri ketiga",bilangan bulat (Rp)
+produk_urutan_halaman.csv,tanggal_acuan,Tanggal transaksi terakhir pada data; 30 hari terakhir berakhir pada tanggal ini,tanggal
+produk_urutan_halaman.csv,label_data,"DUMMY = data buatan, bukan data operasional toko",teks
+produk_prioritas_restock.csv,urutan_prioritas,Urutan belanja restock (1 = dipesan lebih dulu),bilangan bulat
+produk_prioritas_restock.csv,product_id,ID produk (sama dengan products.id),bilangan bulat
+produk_prioritas_restock.csv,nama_produk,Nama produk,teks
+produk_prioritas_restock.csv,satuan,Satuan jual produk,teks
+produk_prioritas_restock.csv,stok_akhir,"Stok saat ini (products.stock), dalam satuan produk. Pada data dummy ini hasil simulasi",bilangan bulat
+produk_prioritas_restock.csv,laju_harian_30_hari,Rata-rata kuantitas terjual per hari pada 30 hari terakhir (nota ready/delivered),desimal (satuan per hari)
+produk_prioritas_restock.csv,laju_harian_total,Rata-rata kuantitas terjual per hari pada seluruh histori,desimal (satuan per hari)
+produk_prioritas_restock.csv,hari_cukup_30_hari,stok_akhir dibagi laju 30 hari; kosong bila tidak ada penjualan,desimal (hari)
+produk_prioritas_restock.csv,hari_cukup_total,stok_akhir dibagi laju total histori; pembanding,desimal (hari)
+produk_prioritas_restock.csv,nota_30_hari,Jumlah nota non-draft yang memuat produk pada 30 hari terakhir,bilangan bulat
+produk_prioritas_restock.csv,kelompok_prioritas,Prioritas 1 = sering muncul dan hari cukup < 7; Pantau = jarang muncul tetapi hari cukup < 7; Stok longgar = jarang muncul dan hari cukup >= 14; Aman = lainnya,teks
+produk_prioritas_restock.csv,status_chatbot,habis = stok 0; menipis = hari_cukup_30_hari < ambang (7 hari); tersedia = selainnya,teks
+produk_prioritas_restock.csv,usulan_jumlah_pesan,"Pembulatan ke atas dari laju x (interval restock + stok pengaman) - stok; 0 bila stok sudah cukup. Rumus usulan, belum diuji pada data",bilangan bulat (satuan produk)
+produk_prioritas_restock.csv,tanggal_acuan,Tanggal transaksi terakhir pada data,tanggal
+produk_prioritas_restock.csv,label_data,"DUMMY = data buatan, bukan data operasional toko",teks

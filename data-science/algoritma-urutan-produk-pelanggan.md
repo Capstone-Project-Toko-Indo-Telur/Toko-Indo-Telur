@@ -1,28 +1,40 @@
-# Aturan Ranking Produk dan Pelanggan
+# Aturan Urutan Produk dan Pelanggan
 
-Dokumen ini menjelaskan aturan ranking produk dan pelanggan berdasarkan data nota. Aturan ini dibuat supaya produk dengan total penjualan terbesar dan pelanggan yang paling sering membeli dapat diprioritaskan saat data ditampilkan.
+Dokumen ini menjelaskan aturan urutan produk dan pelanggan berdasarkan data nota. Aturan produk adalah hasil analisis transaksi (Pertanyaan 4, lihat README bagian 10 dan 11.1). Aturan pelanggan ditulis terpisah dan tidak diuji pada analisis tersebut.
 
 ## Prinsip dasar
 
-Skor utama produk adalah total quantity yang terjual selama 90 hari terakhir. Skor utama pelanggan adalah jumlah nota selama 90 hari terakhir. Hanya nota berstatus ready dan delivered yang dihitung. Nota draft tidak dihitung karena belum tentu menjadi penjualan.
+Ukuran utama produk adalah jumlah nota berbeda yang memuat produk (frekuensi nota), bukan total quantity. Satuan produk berbeda-beda (dus, karung, pak, ball, rak), sehingga quantity tidak sebanding antar produk. Ukuran utama pelanggan adalah jumlah nota. Hanya nota berstatus ready dan delivered yang dihitung. Nota draft tidak dihitung karena belum tentu menjadi penjualan.
 
 Aturan ini bukan model machine learning. Aturan ini adalah perhitungan sederhana yang dapat dijelaskan dan diperiksa ulang dari data nota.
 
-## Ranking produk
+## Urutan produk
 
-Produk dengan total quantity terjual paling besar berada di urutan paling atas. Sebagai contoh, produk yang dipesan 50 dalam satu nota mempunyai skor 50 sehingga berada di atas produk yang dipesan 1 dalam empat nota berbeda. Sisa stok tidak dipakai dalam perhitungan.
+Produk yang muncul di nota paling banyak pada 30 hari terakhir berada di urutan paling atas. Yang dimaksud 30 hari terakhir adalah 30 hari kalender sampai dan termasuk tanggal acuan. Riwayat dihitung sampai akhir tanggal acuan. Sisa stok tidak dipakai dalam perhitungan.
 
 Urutan produk ditentukan dengan aturan berikut.
 
-1. Total quantity terjual paling besar berada paling atas.
-2. Jika total quantity sama, produk yang muncul di jumlah nota lebih banyak berada lebih atas.
-3. Jika masih sama, produk yang terakhir terjual paling baru berada lebih atas.
-4. Jika masih sama, produk diurutkan menurut nama dari A sampai Z lalu id.
-5. Produk yang belum pernah terjual berada di bawah produk yang pernah terjual dan diurutkan menurut nama lalu id.
+1. Jumlah nota 30 hari terakhir paling banyak berada paling atas.
+2. Jika sama, produk dengan jumlah nota seluruh histori lebih banyak berada lebih atas.
+3. Jika masih sama, produk dengan nilai rupiah 30 hari lebih besar (jumlah subtotal item) berada lebih atas. Nilai rupiah hanya pemecah seri.
+4. Jika masih sama, produk yang terakhir terjual paling baru berada lebih atas.
+5. Jika masih sama, produk diurutkan menurut nama dari A sampai Z lalu id.
+6. Produk yang belum pernah terjual bernilai 0 pada semua ukuran di atas, sehingga berada di bawah produk yang pernah terjual dan diurutkan menurut nama lalu id.
 
-## Ranking pelanggan
+Contoh dengan angka sederhana:
 
-Pelanggan dengan jumlah nota paling banyak berada di urutan paling atas.
+| Produk   | Nota 30 hari | Nota total | Nilai 30 hari | Posisi |
+| -------- | -----------: | ---------: | ------------: | -----: |
+| Produk A |           10 |         20 |   Rp2.000.000 |      4 |
+| Produk B |           12 |         15 |   Rp1.500.000 |      1 |
+| Produk C |           10 |         30 |   Rp1.000.000 |      2 |
+| Produk D |           10 |         20 |   Rp3.000.000 |      3 |
+
+Produk B paling atas karena nota 30 harinya paling banyak. Produk C, D, dan A sama-sama 10 nota, sehingga dilihat nota total: Produk C lebih banyak. Produk D dan A sama pada kedua ukuran itu, sehingga nilai rupiah 30 hari yang lebih besar (Produk D) tampil lebih dulu.
+
+## Urutan pelanggan
+
+Pelanggan dengan jumlah nota paling banyak dalam 90 hari terakhir dari tanggal acuan berada di urutan paling atas.
 
 Urutan pelanggan ditentukan dengan aturan berikut.
 
@@ -33,16 +45,22 @@ Urutan pelanggan ditentukan dengan aturan berikut.
 
 ## Pemeriksaan dengan data dummy
 
-Script hitung_ranking.py menghitung aturan yang sama dari file CSV dummy di folder data-science/data. Pada data dummy, tanggal acuan memakai tanggal transaksi terakhir di dalam data agar seluruh periode dummy tetap terhitung walaupun script dijalankan setelah periode tersebut lewat.
+Script hitung_ranking.py menghitung aturan yang sama dari file CSV dummy di folder data-science/data, hanya dengan library standar Python. Pada data dummy, tanggal acuan memakai tanggal transaksi terakhir di dalam data agar seluruh periode dummy tetap terhitung walaupun script dijalankan setelah periode tersebut lewat.
 
-Hasil dari data dummy hanya menunjukkan cara kerja aturan ranking. Hasil tersebut bukan temuan tentang produk terlaris atau pelanggan tersering di toko karena pola transaksinya adalah hasil rancangan data dummy.
+Script dapat mencocokkan urutan produk hasil hitungnya dengan kolom peringkat_usulan pada artefak notebook:
+
+```bash
+python data-science/hitung_ranking.py --periksa-artefak data-science/artefak_tim/produk_urutan_halaman.csv
+```
+
+Pada data dummy, urutan kedua cara sama untuk 45 dari 45 produk. Hasil dari data dummy hanya menunjukkan cara kerja aturan. Hasil tersebut bukan temuan tentang produk terlaris atau pelanggan tersering di toko karena pola transaksinya adalah hasil rancangan data dummy.
 
 ## Batasan
 
-Rentang 90 hari adalah pilihan awal yang cukup panjang untuk melihat kebiasaan pemesanan grosir dan cukup pendek agar produk yang sudah lama tidak terjual tidak selamanya berada di atas. Rentang ini dapat diubah setelah aplikasi dipakai dengan data nota asli dan pemilik toko memberi masukan.
+Aturan produk tidak diuji kinerjanya, misalnya seberapa cepat kasir menemukan produk dengan urutan ini. Prioritas 30 hari terhadap total histori adalah kebijakan tim. Rentang 30 hari untuk produk dan 90 hari untuk pelanggan adalah pilihan awal yang dapat diubah setelah aplikasi dipakai dengan data nota asli dan pemilik toko memberi masukan.
 
-Aturan ini tidak mempertimbangkan keuntungan, stok, atau musim. Produk yang stoknya habis tetap dapat berada di atas jika total penjualannya besar. Total quantity juga dibandingkan apa adanya walaupun satuan produk berbeda, misalnya karung, dus, pak, ball, dan rak, sesuai kebutuhan urutan penjualan yang diminta tim.
+Aturan ini tidak mempertimbangkan keuntungan, stok, atau musim. Produk yang stoknya habis tetap dapat berada di atas jika sering muncul di nota. Jumlah nota juga tidak membedakan nota kecil dan nota besar. Nilai rupiah hanya dipakai sebagai pemecah seri.
 
 ## Hubungan dengan implementasi aplikasi
 
-Dokumen ini hanya menetapkan definisi skor, tie breaker, validasi pada data dummy, dan batasan aturan ranking. Penerapan aturan tersebut pada aplikasi dijelaskan pada README utama.
+Dokumen ini hanya menetapkan definisi ukuran, tie breaker, pemeriksaan pada data dummy, dan batasan aturan urutan. Penerapan aturan tersebut pada aplikasi dijelaskan pada README utama.
