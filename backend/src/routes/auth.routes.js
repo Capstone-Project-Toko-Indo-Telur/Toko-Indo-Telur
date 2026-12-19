@@ -67,13 +67,24 @@ function reserveAttempt(keys) {
   return entries;
 }
 
+const deviceKey = req => "\0ip:" + (req.ip || req.socket?.remoteAddress || "unknown");
+
+// The login page asks on load, so a refresh shows the same cracks and lockout countdown (this device only).
+router.get("/login-status", (req, res) => {
+  const entry = failures.get(deviceKey(req));
+  const now = Date.now();
+  if (!entry || entry.resetAt <= now) return res.json({ success: true, data: { attemptsLeft: maxFailures } });
+  const attemptsLeft = Math.max(0, maxFailures - entry.count);
+  return res.json({ success: true, data: { attemptsLeft, ...(attemptsLeft ? {} : { retryAfter: Math.ceil((entry.resetAt - now) / 1000) }) } });
+});
+
 router.post("/login", loginRateLimiter, async (req, res) => {
   const username = normalizeUsername(req.body?.username);
   const password = req.body?.password;
   if (!username || typeof password !== "string" || !password || password.length > 128) {
     return fail(res, 400, "Isi username dan password.");
   }
-  const keys = [username, "\0ip:" + (req.ip || req.socket?.remoteAddress || "unknown")];
+  const keys = [username, deviceKey(req)];
   const attempt = reserveAttempt(keys);
   if (attempt.retryAfter) {
     res.set("Retry-After", String(attempt.retryAfter));
