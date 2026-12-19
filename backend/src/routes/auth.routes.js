@@ -24,8 +24,8 @@ export const resetRateLimiter = createRateLimiter({
   max: Number(process.env.RESET_RATE_LIMIT_MAX || 25),
   message: "Terlalu banyak percobaan reset password. Coba lagi sebentar.",
 });
-const maxFailures = 5;
-const lockWindowMs = 15 * 60 * 1000;
+const maxFailures = 3;
+const lockWindowMs = 10 * 60 * 1000; // counted again from the last allowed failure, so a lockout is always 10 minutes
 const currentPasswordLimiter = createRateLimiter({
   max: 5,
   windowMs: 60_000,
@@ -68,7 +68,8 @@ router.post("/login", loginRateLimiter, async (req, res) => {
   const attempt = reserveAttempt(username);
   if (attempt.retryAfter) {
     res.set("Retry-After", String(attempt.retryAfter));
-    return fail(res, 429, "Terlalu banyak percobaan. Coba lagi dalam " + Math.ceil(attempt.retryAfter / 60) + " menit.");
+    return res.status(429).json({ success: false, message: "Terlalu banyak percobaan. Coba lagi dalam " + Math.ceil(attempt.retryAfter / 60) + " menit.",
+      data: { attemptsLeft: 0, retryAfter: attempt.retryAfter } });
   }
 
   // A concurrent reset must revoke this login too, or make it verify the new password.
@@ -84,7 +85,11 @@ router.post("/login", loginRateLimiter, async (req, res) => {
     throw error;
   }
   if (!login) {
-    return fail(res, 401, "Username atau password salah.");
+    // Same reply for unknown usernames (their attempts are counted too), so this reveals nothing about accounts.
+    const attemptsLeft = Math.max(0, maxFailures - attempt.count);
+    if (!attemptsLeft) attempt.resetAt = Date.now() + lockWindowMs;
+    return res.status(401).json({ success: false, message: "Username atau password salah.",
+      data: { attemptsLeft, ...(attemptsLeft ? {} : { retryAfter: lockWindowMs / 1000 }) } });
   }
   if (failures.get(username) === attempt) failures.delete(username);
   setSessionCookie(res, login.token);

@@ -149,6 +149,16 @@ function RecoveryEye({ name, flip = false }) {
   )
 }
 
+// Shell shards for the break, fanned upward from the split (cqw: a share of the egg's width, so any egg size works).
+const EGG_SHARDS = Array.from({ length: 14 }, (_, i) => {
+  const angle = (-170 + i * 160 / 13) * Math.PI / 180
+  const distance = 55 + (i * 23) % 35
+  return {
+    '--x': (Math.cos(angle) * distance).toFixed(1) + 'cqw', '--y': (Math.sin(angle) * distance).toFixed(1) + 'cqw',
+    '--r': (i % 2 ? 1 : -1) * (120 + (i * 37) % 200) + 'deg', '--s': 6 + (i * 5) % 7 + 'cqw', animationDelay: (i % 4) * 25 + 'ms',
+  }
+})
+
 function LoginPage({ signIn, notice: initialNotice }) {
   const [mode, setMode] = useState('login')
   // Password recovery puts the teal panel on the right; the wave sweeps across on every switch. side follows mode,
@@ -171,6 +181,13 @@ function LoginPage({ signIn, notice: initialNotice }) {
   const [now, setNow] = useState(() => Date.now())
   const { storeName } = readDashboardProfile()
   const resendWait = Math.max(0, Math.ceil((resendAt - now) / 1000))
+  // The egg cracks with each wrong password (the server says how many tries are left) and breaks on the lockout.
+  const egg = useRef(null)
+  const [crack, setCrack] = useState(0)
+  const [lockUntil, setLockUntil] = useState(0)
+  const [eggRound, setEggRound] = useState(0) // a new egg drops in once the lockout ends
+  const lockWait = Math.max(0, Math.ceil((lockUntil - now) / 1000))
+  const eggLevel = lockUntil ? 3 : crack
 
   useEffect(() => {
     function retryLogout() {
@@ -185,11 +202,30 @@ function LoginPage({ signIn, notice: initialNotice }) {
     return () => window.removeEventListener('online', retryLogout)
   }, [])
 
+  const tickUntil = Math.max(resendAt, lockUntil)
   useEffect(() => {
-    if (resendAt <= Date.now()) return
+    if (tickUntil <= Date.now()) return
     const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(timer)
-  }, [resendAt])
+  }, [tickUntil])
+  useEffect(() => {
+    if (!lockUntil || lockUntil > now) return
+    setLockUntil(0)
+    setCrack(0)
+    setEggRound(round => round + 1)
+  }, [now, lockUntil])
+
+  function hitEgg({ attemptsLeft, retryAfter }) {
+    if (retryAfter) {
+      setLockUntil(Date.now() + retryAfter * 1000)
+      setNow(Date.now())
+      return
+    }
+    setCrack(3 - attemptsLeft) // shortcut: mirrors maxFailures = 3 in auth.routes.js; change both together
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      egg.current?.animate({ rotate: ['0deg', '-10deg', '8deg', '-5deg', '3deg', '0deg'] }, { duration: 500, easing: 'ease-out' })
+    }
+  }
 
   function go(nextMode, message = '') {
     const nextSide = nextMode === 'login' ? 'left' : 'right'
@@ -233,6 +269,10 @@ function LoginPage({ signIn, notice: initialNotice }) {
         if (logoutPending() || logoutRequest) await finishLogout()
         account = await apiRequest('/api/auth/login', 'POST', { username, password })
       } catch (error) {
+        if (error.data?.attemptsLeft !== undefined) {
+          hitEgg(error.data)
+          if (error.data.attemptsLeft) error.message += ` Sisa ${error.data.attemptsLeft} percobaan.`
+        }
         // An explicit server response (including 401, 429 and 5xx) is never a local login.
         if (offlineAuth && error.status === 401) await offlineAuth.rejected(username, password)
         if (!offlineAuth || !error.offline || error.status) throw error
@@ -305,7 +345,7 @@ function LoginPage({ signIn, notice: initialNotice }) {
 
   const usernameField = (
     <label>Username
-      <input name="username" value={username} onChange={(event) => setUsername(event.target.value)}
+      <input name="username" value={username} onChange={(event) => { setUsername(event.target.value); if (!lockUntil) setCrack(0) }}
         autoComplete="username" autoCapitalize="none" spellCheck="false" required autoFocus={!offlineAuth && mode !== 'reset'} readOnly={mode === 'reset'} />
     </label>
   )
@@ -314,9 +354,17 @@ function LoginPage({ signIn, notice: initialNotice }) {
     <div className="login-page">
       <div ref={card} className="login-card" style={panelShapes} data-side={side} data-sweeping={sweeping || undefined}>
       <section className="login-brand" aria-hidden="true">
-        {side === 'left' ? <div className="login-egg" /> : <div className="login-eyes"><RecoveryEye name="eye-l" /><RecoveryEye name="eye-r" flip /></div>}
+        {side === 'left' ? <div key={eggRound} ref={egg} className="login-egg" data-crack={eggLevel || undefined}>
+          {/* 2nd try: the shell splits along a zigzag; 3rd: it breaks apart in a burst of shards. */}
+          {eggLevel >= 2 && <><span className="login-egg-half" /><span className="login-egg-half login-egg-top" /></>}
+          {/* 1st try: a hairline crack along the middle of the zigzag the shell later splits on (same points as the clip). */}
+          {eggLevel === 1 && <svg className="login-crack" viewBox="0 0 100 100" preserveAspectRatio="none">
+            <path pathLength="100" d="M21 48L30 39L39 47L48 37L57 49L65 38L74 47L83 37M48 37L46 31M57 49L59 55M74 47L77 52" />
+          </svg>}
+          {eggLevel === 3 && EGG_SHARDS.map((style, i) => <span key={i} className={'login-shard' + (i % 3 ? '' : ' login-shard-in')} style={style} />)}
+        </div> : <div className="login-eyes"><RecoveryEye name="eye-l" /><RecoveryEye name="eye-r" flip /></div>}
         <p className="login-store">{storeName}</p>
-        <p className="login-tagline">{side === 'left'
+        <p className="login-tagline">{side === 'left' && eggLevel === 3 ? <>Ups, telurnya pecah.<br />Tunggu sebentar, ya.</> : side === 'left'
           ? <>Jatuh pun tetap utuh,<br />begitu juga catatan tokomu.</>
           : <>Tenang, kami tidak mengintip.<br />Mata kami terpejam selama kamu mengetik.</>}</p>
       </section>
@@ -330,8 +378,10 @@ function LoginPage({ signIn, notice: initialNotice }) {
             {notice && <p className="login-notice" role="status">{notice}</p>}
             {usernameField}
             <label>Password<PasswordInput name="password" autoComplete="current-password" /></label>
-            {error && <p className="login-error" role="alert">{error}</p>}
-            <button className="login-submit" type="submit" disabled={busy} aria-busy={busy}>{busy ? 'Memeriksa…' : 'Masuk'}</button>
+            {lockWait > 0
+              ? <p className="login-error" role="alert">Password salah 3 kali, telurnya pecah. Coba lagi dalam {Math.floor(lockWait / 60)}:{String(lockWait % 60).padStart(2, '0')}.</p>
+              : error && <p className="login-error" role="alert">{error}</p>}
+            <button className="login-submit" type="submit" disabled={busy || lockWait > 0} aria-busy={busy}>{busy ? 'Memeriksa…' : lockWait > 0 ? 'Tunggu dulu' : 'Masuk'}</button>
             <button className="login-link" type="button" disabled={busy} onClick={() => go('forgot')}>Lupa password?</button>
           </form>
         )}

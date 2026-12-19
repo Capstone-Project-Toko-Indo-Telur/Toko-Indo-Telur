@@ -28,6 +28,7 @@ export async function apiRequest(url, method = 'GET', body, signal) {
     throw Object.assign(new Error(content?.message || 'Server belum siap. Coba lagi.'), {
       status: response.status,
       offline: response.status >= 500,
+      data: content?.data,
     })
   }
   return content.data

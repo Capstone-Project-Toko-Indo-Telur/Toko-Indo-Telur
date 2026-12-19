@@ -53,7 +53,9 @@
   width: clamp(133px, 17vw, 213px);
   aspect-ratio: 3 / 4;
   border-radius: 52% 52% 48% 48% / 63% 63% 37% 37%;
-  background: radial-gradient(circle at 35% 30%, #ffd98a 0 18%, var(--login-yolk) 52%, #d99c1c 100%);
+  --egg-fill: radial-gradient(circle at 35% 30%, #ffd98a 0 18%, var(--login-yolk) 52%, #d99c1c 100%);
+  position: relative;
+  background: var(--egg-fill);
   box-shadow: 0 26px 36px -20px #0000004d;
   transform: rotate(-8deg);
   transform-origin: 50% 90%;
@@ -86,6 +88,59 @@
   64% { rotate: 3.5deg; translate: 2%; }
   82% { rotate: -1.5deg; translate: -1%; }
   100% { rotate: 0deg; translate: 0; }
+}
+
+/* Wrong password (reference: whole, hairline cracks, split, broken): 1st a hairline crack draws itself, 2nd the shell
+   splits along a zigzag and the top lifts open, 3rd it breaks in two with a burst of shards. */
+.login-crack {
+  position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible;
+  fill: none; stroke: #9a6212; stroke-width: 1.8px; stroke-linecap: round; stroke-linejoin: round;
+}
+.login-crack path { vector-effect: non-scaling-stroke; stroke-dasharray: 100; animation: login-crack-draw .45s ease-out both; }
+@keyframes login-crack-draw { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+.login-egg[data-crack="2"], .login-egg[data-crack="3"] { background: none; }
+.login-egg[data-crack="3"] { box-shadow: none; }
+.login-egg-half { position: absolute; inset: 0; border-radius: inherit; }
+.login-egg-half {
+  background: var(--egg-fill);
+  clip-path: polygon(0 45%, 12% 38%, 21% 48%, 30% 39%, 39% 47%, 48% 37%, 57% 49%, 65% 38%, 74% 47%, 83% 37%, 91% 46%, 100% 40%, 100% 100%, 0 100%);
+}
+.login-egg-top {
+  clip-path: polygon(0 0, 100% 0, 100% 40%, 91% 46%, 83% 37%, 74% 47%, 65% 38%, 57% 49%, 48% 37%, 39% 47%, 30% 39%, 21% 48%, 12% 38%, 0 45%);
+  transform-origin: 100% 45%; animation: login-egg-lift .3s ease-out both;
+}
+@keyframes login-egg-lift { to { transform: translate(1%, -5%) rotate(4deg); } }
+/* Like the reference, mirrored: the egg already leans left, so it tips over to the left and splits as it falls. Both
+   halves turn a quarter anticlockwise, each around its own pivot (worked out so they come to rest on the egg's ground
+   line, centred where it stood): the big bottom half lies on the right with its jagged edge facing left, the cap on
+   the left facing it, a gap between. Gravity: slow start, faster fall, a knock, then both roll on a little to the left (turning as they go;
+   the lighter cap rolls further) and rock to rest. */
+.login-egg[data-crack="3"] .login-egg-half:not(.login-egg-top) { transform-origin: 35.1% 72%; animation: login-egg-fall-bottom 1.7s both; }
+.login-egg[data-crack="3"] .login-egg-top { transform-origin: 60% 55%; animation: login-egg-fall-top 1.75s both; }
+/* The bottom half turns about a point low on its left, so its body follows the fall to the left instead of swinging
+   right; the last few degrees after landing are the small roll. The cap flies further left and lands facing it. */
+@keyframes login-egg-fall-bottom {
+  0% { transform: none; animation-timing-function: cubic-bezier(.55, 0, .85, .45); }
+  34% { transform: rotate(-90deg); animation-timing-function: cubic-bezier(.25, .5, .3, 1); }
+  100% { transform: rotate(-97deg); }
+}
+@keyframes login-egg-fall-top {
+  0% { transform: none; animation-timing-function: ease-out; }
+  6% { transform: translate(-4%, -4%) rotate(-4deg); animation-timing-function: cubic-bezier(.55, 0, .85, .45); }
+  36% { transform: translate(-50%, -.5%) rotate(-98deg); animation-timing-function: cubic-bezier(.25, .5, .3, 1); }
+  100% { transform: translate(-81.8%, -1.1%) rotate(-114deg); }
+}
+.login-egg { container-type: inline-size; }
+.login-shard {
+  position: absolute; left: 50%; top: 42%; width: var(--s); aspect-ratio: 1; pointer-events: none;
+  background: #e6a52a; clip-path: polygon(50% 0, 100% 70%, 20% 100%);
+  animation: login-shard .85s cubic-bezier(.2, .6, .4, 1) both;
+}
+.login-shard-in { background: #fff1cf; }
+@keyframes login-shard {
+  0% { transform: translate(-50%, -50%) scale(.4); opacity: 1; }
+  45% { transform: translate(calc(-50% + var(--x) * .75), calc(-50% + var(--y) * .75)) rotate(calc(var(--r) * .6)); opacity: 1; }
+  100% { transform: translate(calc(-50% + var(--x)), calc(-50% + var(--y) + 40cqw)) rotate(var(--r)) scale(.7); opacity: 0; }
 }
 
 /* Recovery shows two cartoon eyes in place of the egg (RecoveryEye): crisp outlines, no glow, so they read friendly. */
@@ -241,6 +296,10 @@
   .login-card .login-main { grid-column: 1; grid-row: 2; }
   .login-brand { grid-auto-flow: column; justify-content: start; align-items: center; gap: 16px; }
   .login-egg { --drop: -180%; width: 44px; box-shadow: none; }
+  .login-crack { stroke-width: 1px; }
+  /* The fallen halves are wider than the standing egg; the store name slides aside a little. */
+  .login-egg { transition: margin .5s ease-out; }
+  .login-egg[data-crack] { margin-left: 36px; margin-right: 0; } /* room for the left fall, taken before it starts */
   .login-eye { width: 72px; }
   /* The lid line keeps its pixel width (non-scaling-stroke), so it is set to scale with the small eye here. */
   .login-lashline > path { stroke-width: 3.5px; }
@@ -254,7 +313,11 @@
 
 
 @media (prefers-reduced-motion: reduce) {
-  .login-card::before, .login-card .login-brand, .login-egg, .login-form > *, .login-form input:hover, .login-form input:focus, .login-submit::before, .login-otp > span::after { animation: none; }
+  .login-card::before, .login-card .login-brand, .login-egg, .login-form > *, .login-form input:hover, .login-form input:focus, .login-submit::before, .login-otp > span::after, .login-crack path, .login-egg-half, .login-egg[data-crack] .login-egg-top { animation: none; }
+  .login-egg-top { transform: translate(1%, -5%) rotate(4deg); }
+  .login-egg[data-crack="3"] .login-egg-top { transform: translate(-81.8%, -1.1%) rotate(-114deg); }
+  .login-egg[data-crack="3"] .login-egg-half:not(.login-egg-top) { transform: rotate(-97deg); }
+  .login-shard { display: none; }
   .login-otp, .login-otp > span, .login-otp[data-ok] svg { transition: none; }
 }
 
