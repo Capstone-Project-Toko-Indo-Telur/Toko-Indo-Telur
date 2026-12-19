@@ -65,7 +65,7 @@
 
 #### Kondisi Saat Ini
 - **Pada `main` (`e7e70dd`):**
-  - `backend/src/routes/auth.routes.js:11-28`: hanya ada per-username lockout (`maxFailures = 5`, window `15 menit`) di Map in-memory `failures`, serta pembatasan OTP per-user di DB (`otpResendSeconds = 60`, `otpMaxPerHour = 5`, `otpMaxAttempts = 5`). **Tidak ada** rate limit berbasis IP pada `/login`, `/forgot`, `/reset`, maupun rate limit pada `/api/dashboard/*`, `/api/products/*`, `/api/chatbot/*`, `/api/health`, `/api/db-check`.
+  - `backend/src/routes/auth.routes.js:11-28`: hanya ada per-username lockout (`maxFailures = 3`, kunci `10 menit` sejak gagal ketiga) di Map in-memory `failures`, serta pembatasan OTP per-user di DB (`otpResendSeconds = 60`, `otpMaxPerHour = 5`, `otpMaxAttempts = 5`). **Tidak ada** rate limit berbasis IP pada `/login`, `/forgot`, `/reset`, maupun rate limit pada `/api/dashboard/*`, `/api/products/*`, `/api/chatbot/*`, `/api/health`, `/api/db-check`.
   - `ai-service/src/generative_service.py:64-97`: hanya membatasi panggilan keluar ke Gemini (`GEMINI_MAX_CALLS_PER_MINUTE = 30`), **tidak ada** HTTP rate limiter pada endpoint FastAPI.
 - **Pada working tree saat ini:**
   - Ditambahkan `createRateLimiter` in-memory (`backend/src/middleware/rate-limit.middleware.js`) pada `/api` (`240/60s`), `/api/auth/login|forgot|reset` (`60/60s`), `/api/chatbot/*` (`120/60s`), dan `_PerIpRateLimiter` di `ai-service/src/main.py` (`120/60s`) dengan header `Retry-After` dan HTTP `429`.
@@ -79,7 +79,7 @@
 
 | Kategori Endpoint | Risiko Utama | Limit Rekomendasi | Dimensi Key | Catatan |
 | :--- | :--- | :--- | :--- | :--- |
-| `POST /api/auth/login` | Credential stuffing, brute-force | `10 req / menit` per IP + `5 gagal / 15 menit` per username | `IP` + `username` (DB/Redis) | Jaga respons seragam agar tidak jadi enumeration oracle. |
+| `POST /api/auth/login` | Credential stuffing, brute-force | `10 req / menit` per IP + `3 gagal / kunci 10 menit` per username | `IP` + `username` (DB/Redis) | Jaga respons seragam agar tidak jadi enumeration oracle. |
 | `POST /api/auth/forgot` & `POST /api/auth/reset` | OTP flooding (biaya WhatsApp), tebak OTP | `5 req / menit` per IP + cooldown `60s` & `5/jam` per akun (DB) | `IP` + `username` | Row lock `FOR UPDATE` di `/reset` tetap dipertahankan. |
 | `POST /api/dashboard/restore` | DoS CPU/DB (`10 MB` + `LOCK TABLE`) | `3 req / 15 menit` per user/IP | `user.id` + `IP` | Operasi sangat jarang dan berat. |
 | `POST /api/dashboard/backup` & `GET /api/dashboard` | Beban snapshot PostgreSQL | `30 req / menit` per user (`backup`: `10 / 5 menit`) | `user.id` | — |

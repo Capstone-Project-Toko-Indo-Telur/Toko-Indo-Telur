@@ -92,18 +92,23 @@ try {
   assert.equal((await call("/api/dashboard", { cookie: otherDevice })).status, 401, "other devices are signed out");
   assert.equal((await call("/api/auth/me", { cookie: otherDevice })).status, 401, "reconnected device must log in again");
   assert.equal((await call("/api/auth/me", { cookie: session })).status, 200, "device changing password keeps its session");
-  assert.equal((await call("/api/auth/login", { method: "POST", body: { username: "nasikah", password: "rahasia-lama" } })).status, 401);
+  const oldPassword = await call("/api/auth/login", { method: "POST", body: { username: "nasikah", password: "rahasia-lama" } });
+  assert.equal(oldPassword.status, 401);
+  assert.equal(oldPassword.body.data.attemptsLeft, 2, "a wrong password reports the tries left");
 
   await pool.query("UPDATE user_sessions SET expires_at = NOW() - INTERVAL '1 second'");
   assert.equal((await call("/api/dashboard", { cookie: session })).status, 401, "expired sessions are rejected");
 
-  // The previous old-password check used one slot. Only four more can enter verification.
-  const pending = await Promise.all(Array.from({ length: 5 }, () =>
+  // The previous old-password check used one slot. Only two more can enter verification.
+  const pending = await Promise.all(Array.from({ length: 3 }, () =>
     call("/api/auth/login", { method: "POST", body: { username: "nasikah", password: "salah" } })));
-  assert.deepEqual(pending.map(result => result.status).sort(), [401, 401, 401, 401, 429]);
+  assert.deepEqual(pending.map(result => result.status).sort(), [401, 401, 429]);
+  const third = pending.find(result => result.status === 401 && result.body.data.attemptsLeft === 0);
+  assert.equal(third?.body.data.retryAfter, 600, "the third failure starts a full 10-minute lock");
   const locked = await call("/api/auth/login", { method: "POST", body: { username: "nasikah", password: "rahasia-baru" } });
-  assert.equal(locked.status, 429, "locked after 5 failures");
-  assert.ok(locked.retryAfter > 0 && locked.retryAfter <= 900);
+  assert.equal(locked.status, 429, "locked after 3 failures, even with the right password");
+  assert.ok(locked.retryAfter > 590 && locked.retryAfter <= 600);
+  assert.equal(locked.body.data.retryAfter, locked.retryAfter);
 
   await pool.query("INSERT INTO users (username, display_name, password_hash) VALUES ('keluar', 'Keluar', $1)", [await hashPassword("rahasia-keluar")]);
   const leaving = (await call("/api/auth/login", { method: "POST", body: { username: "keluar", password: "rahasia-keluar" } })).cookie;
