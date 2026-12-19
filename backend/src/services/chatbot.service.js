@@ -422,6 +422,7 @@ export async function requestChatbotRespond({
       resolvedProducts = await fetchActiveProductsReadOnly(dbPool);
       catalogSource = "postgres_readonly";
     } catch (error) {
+      if (channel === "whatsapp_baileys") throw Error("catalog_unavailable");
       console.warn(
         "Read-only PostgreSQL product lookup unavailable for chatbot:",
         error.message,
@@ -439,6 +440,7 @@ export async function requestChatbotRespond({
   const aiPayload = {
     message,
     sender_id: senderId,
+    ...(channel === "whatsapp_baileys" && { session_id: "baileys:" + hashRecipient("baileys_whatsapp", senderId) }),
     channel,
     products: resolvedProducts,
     use_generative: useGenerative,
@@ -857,6 +859,11 @@ export async function beginOrInspectWebhookDelivery({
       [provider, normalizedId],
     );
     const existing = existingRes.rows[0];
+    // A repeated message ID cannot authorize delivery to another JID.
+    if (provider === "baileys_whatsapp" && existing.recipient_hash !== recipientHash) {
+      await client.query("COMMIT");
+      return { action: "ignore", reason: "recipient_mismatch" };
+    }
     // Sandbox replay must never spend another request, even after failure.
     if (provider === "360dialog" && existing.processing_status !== "processing") {
       await client.query("COMMIT");
@@ -933,7 +940,7 @@ export async function beginOrInspectWebhookDelivery({
          SET delivery_status = 'unknown',
              failure_kind = 'ambiguous_timeout',
              last_error_code = 'DELIVERY_LEASE_EXPIRED',
-             last_error_message = 'Lease pengiriman kedaluwarsa; penerimaan Meta tidak dapat dipastikan.',
+             last_error_message = 'Lease pengiriman kedaluwarsa; penerimaan oleh provider tidak dapat dipastikan.',
              delivery_started_at = NULL,
              delivery_lease_expires_at = NULL
          WHERE id = $1
@@ -981,6 +988,10 @@ export async function beginOrInspectWebhookDelivery({
     }
 
     // delivery_status === 'pending'
+    if (provider === "baileys_whatsapp" && Date.now() - new Date(existing.created_at).getTime() > 300000) {
+      await client.query("COMMIT");
+      return { action: "ignore", reason: "expired" };
+    }
     if (!outboundConfigured) {
       await client.query("COMMIT");
       return {

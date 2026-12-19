@@ -4,7 +4,7 @@ import express from "express";
 import cors from "cors";
 import { fileURLToPath } from "node:url";
 import { accessSync } from "node:fs";
-import { pool } from "./config/database.js";
+import { pool, baileysPool } from "./config/database.js";
 import productRoutes from "./routes/products.routes.js";
 import dashboardRoutes from "./routes/dashboard.routes.js";
 import chatbotRoutes from "./routes/chatbot.routes.js";
@@ -124,6 +124,7 @@ app.get("/api/health", (req, res) => {
     message: "Toko Indo Telur API berjalan",
     data: {
       whatsapp_provider: waConfig.provider,
+      ...(waConfig.provider === "baileys" && { whatsapp_status: baileys.status }),
       ...waConfig.diagnostics,
       whatsapp_connected: waConfig.provider === "baileys"
         ? baileys.connected
@@ -222,7 +223,7 @@ if (/[\\/]src[\\/]server\.js$/.test(process.argv[1] ?? "")) {
       process.exitCode = 1;
     });
     await new Promise((resolve) => httpServer.close(resolve));
-    await pool.end().catch(() => {});
+    await Promise.allSettled([pool.end(), baileysPool.end()]);
     process.exit(process.exitCode ?? 0);
   };
 
