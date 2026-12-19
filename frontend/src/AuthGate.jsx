@@ -203,6 +203,17 @@ function LoginPage({ signIn, notice: initialNotice }) {
     return () => window.removeEventListener('online', retryLogout)
   }, [])
 
+  useEffect(() => {
+    // After a refresh: pick up this device's wrong tries; the lockout comes back as the egg breaking on landing.
+    apiRequest('/api/auth/login-status').then(({ attemptsLeft, retryAfter }) => {
+      if (retryAfter) {
+        setEggBack(true)
+        setLockUntil(Date.now() + retryAfter * 1000)
+        setNow(Date.now())
+      } else setCrack(3 - attemptsLeft)
+    }, () => {})
+  }, [])
+
   const tickUntil = Math.max(resendAt, lockUntil)
   useEffect(() => {
     if (tickUntil <= Date.now()) return

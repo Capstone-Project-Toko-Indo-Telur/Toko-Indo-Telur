@@ -113,7 +113,11 @@ try {
   assert.equal(locked.body.data.retryAfter, locked.retryAfter);
   const otherName = await call("/api/auth/login", { method: "POST", body: { username: "nasikah2", password: "x" } });
   assert.equal(otherName.status, 429, "changing the username on the same device doesn't start the count over");
+  const status = await call("/api/auth/login-status");
+  assert.equal(status.body.data.attemptsLeft, 0, "a refreshed login page learns about the lockout");
+  assert.ok(status.body.data.retryAfter > 590 && status.body.data.retryAfter <= 600);
   device = "10.0.0.2";
+  assert.equal((await call("/api/auth/login-status")).body.data.attemptsLeft, 3, "other devices keep their own count");
   assert.equal((await call("/api/auth/login", { method: "POST", body: { username: "nasikah", password: "rahasia-baru" } })).status, 429,
     "the account stays locked from another device");
 
