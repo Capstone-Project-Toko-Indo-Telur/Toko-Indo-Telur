@@ -39,9 +39,9 @@ function fail(res, status, message) {
   return res.status(status).json({ success: false, message });
 }
 
-function reserveAttempt(username) {
+function entryFor(key) {
   const now = Date.now();
-  let entry = failures.get(username);
+  let entry = failures.get(key);
   if (!entry && failures.size >= 10_000) {
     for (const [k, v] of failures) {
       if (v.resetAt <= now) failures.delete(k);
@@ -50,13 +50,21 @@ function reserveAttempt(username) {
   }
   if (!entry || entry.resetAt <= now) {
     entry = { count: 0, resetAt: now + lockWindowMs };
-    failures.set(username, entry);
+    failures.set(key, entry);
   }
-  if (entry.count >= maxFailures) {
-    return { retryAfter: Math.ceil((entry.resetAt - now) / 1000) };
-  }
-  entry.count += 1;
   return entry;
+}
+
+// Counted per username (an account can't be guessed from many devices) and per device (changing the username doesn't
+// start over); either one reaching the limit locks.
+function reserveAttempt(keys) {
+  const entries = keys.map(entryFor);
+  const locked = entries.filter(entry => entry.count >= maxFailures);
+  if (locked.length) {
+    return { retryAfter: Math.ceil((Math.max(...locked.map(entry => entry.resetAt)) - Date.now()) / 1000) };
+  }
+  for (const entry of entries) entry.count += 1;
+  return entries;
 }
 
 router.post("/login", loginRateLimiter, async (req, res) => {
@@ -65,7 +73,8 @@ router.post("/login", loginRateLimiter, async (req, res) => {
   if (!username || typeof password !== "string" || !password || password.length > 128) {
     return fail(res, 400, "Isi username dan password.");
   }
-  const attempt = reserveAttempt(username);
+  const keys = [username, "\0ip:" + (req.ip || req.socket?.remoteAddress || "unknown")];
+  const attempt = reserveAttempt(keys);
   if (attempt.retryAfter) {
     res.set("Retry-After", String(attempt.retryAfter));
     return res.status(429).json({ success: false, message: "Terlalu banyak percobaan. Coba lagi dalam " + Math.ceil(attempt.retryAfter / 60) + " menit.",
@@ -81,17 +90,17 @@ router.post("/login", loginRateLimiter, async (req, res) => {
       return { user, token: await createSession(client, user.id) };
     });
   } catch (error) {
-    attempt.count -= 1;
+    for (const entry of attempt) entry.count -= 1;
     throw error;
   }
   if (!login) {
     // Same reply for unknown usernames (their attempts are counted too), so this reveals nothing about accounts.
-    const attemptsLeft = Math.max(0, maxFailures - attempt.count);
-    if (!attemptsLeft) attempt.resetAt = Date.now() + lockWindowMs;
+    const attemptsLeft = Math.max(0, maxFailures - Math.max(...attempt.map(entry => entry.count)));
+    for (const entry of attempt) if (entry.count >= maxFailures) entry.resetAt = Date.now() + lockWindowMs;
     return res.status(401).json({ success: false, message: "Username atau password salah.",
       data: { attemptsLeft, ...(attemptsLeft ? {} : { retryAfter: lockWindowMs / 1000 }) } });
   }
-  if (failures.get(username) === attempt) failures.delete(username);
+  keys.forEach((key, i) => { if (failures.get(key) === attempt[i]) failures.delete(key); });
   setSessionCookie(res, login.token);
   return res.json({ success: true, data: publicUser(login.user) });
 });

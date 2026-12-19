@@ -79,7 +79,7 @@
 
 | Kategori Endpoint | Risiko Utama | Limit Rekomendasi | Dimensi Key | Catatan |
 | :--- | :--- | :--- | :--- | :--- |
-| `POST /api/auth/login` | Credential stuffing, brute-force | `10 req / menit` per IP + `3 gagal / kunci 10 menit` per username | `IP` + `username` (DB/Redis) | Jaga respons seragam agar tidak jadi enumeration oracle. |
+| `POST /api/auth/login` | Credential stuffing, brute-force | `10 req / menit` per IP + `3 gagal / kunci 10 menit` per username dan per IP (mana yang lebih dulu) | `IP` + `username` (DB/Redis) | Jaga respons seragam agar tidak jadi enumeration oracle. |
 | `POST /api/auth/forgot` & `POST /api/auth/reset` | OTP flooding (biaya WhatsApp), tebak OTP | `5 req / menit` per IP + cooldown `60s` & `5/jam` per akun (DB) | `IP` + `username` | Row lock `FOR UPDATE` di `/reset` tetap dipertahankan. |
 | `POST /api/dashboard/restore` | DoS CPU/DB (`10 MB` + `LOCK TABLE`) | `3 req / 15 menit` per user/IP | `user.id` + `IP` | Operasi sangat jarang dan berat. |
 | `POST /api/dashboard/backup` & `GET /api/dashboard` | Beban snapshot PostgreSQL | `30 req / menit` per user (`backup`: `10 / 5 menit`) | `user.id` | — |

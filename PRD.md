@@ -290,7 +290,7 @@ Skema ini adalah baseline implementasi untuk MVP (9 tabel foundational yang dice
 | --- | --- | :---: | --- |
 | Health check | `GET /api/health` | **Implemented** | Memeriksa ketersediaan backend Express. |
 | Database check | `GET /api/db-check` | **Implemented** | Memeriksa koneksi langsung ke PostgreSQL dan waktu server. |
-| Login operator | `POST /api/auth/login` | **Implemented** | Publik; memvalidasi username & password, menerapkan batas 3 percobaan gagal lalu dikunci 10 menit, lalu mengatur cookie sesi `HttpOnly`. |
+| Login operator | `POST /api/auth/login` | **Implemented** | Publik; memvalidasi username & password, menerapkan batas 3 percobaan gagal (dihitung per username dan per perangkat/IP) lalu dikunci 10 menit, lalu mengatur cookie sesi `HttpOnly`. |
 | Logout operator | `POST /api/auth/logout` | **Implemented** | Publik; menghapus hash sesi di `user_sessions` dan membersihkan cookie. |
 | Minta OTP lupa password | `POST /api/auth/forgot` | **Implemented** | Publik; menerima email, memberi respons generik sebelum pencarian akun, lalu mencoba mengirim OTP hanya ke email terverifikasi. |
 | Cek OTP lupa password | `POST /api/auth/reset/verify` | **Implemented** | Publik; memeriksa OTP tanpa menandainya terpakai agar form password baru baru muncul setelah kode benar; tebakan salah ikut batas 5 percobaan. |
