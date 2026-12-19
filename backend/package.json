@@ -12,6 +12,7 @@
     "test:products": "node scripts/test-product-api.js",
     "test:dashboard": "node scripts/test-dashboard-api.js",
     "test:chatbot": "node scripts/test-chatbot-api.js",
+    "test:baileys:stability": "node scripts/test-baileys-stability.js",
     "test:baileys": "node scripts/test-baileys.js",
     "test:auth": "node scripts/test-auth-api.js",
     "test:security": "node scripts/test-security.js",
