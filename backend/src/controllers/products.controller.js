@@ -1,4 +1,5 @@
 import { pool } from "../config/database.js";
+import { PRODUCT_RANKING_SQL, TANGGAL_ACUAN } from "../utils/ranking.sql.js";
 
 const productColumns = `
   id,
@@ -156,11 +157,7 @@ function sendValidationError(res, errors) {
 
 export async function getProducts(req, res, next) {
   try {
-    const result = await pool.query(`
-      SELECT ${productColumns}
-      FROM products
-      ORDER BY name ASC, id ASC
-    `);
+    const result = await pool.query(PRODUCT_RANKING_SQL, [TANGGAL_ACUAN]);
 
     return res.status(200).json({
       success: true,
