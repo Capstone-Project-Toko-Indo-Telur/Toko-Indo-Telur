@@ -2,7 +2,9 @@
 
 ## Kasir Indo Telur Online
 
-Pasang `dist/Kasir-Indo-Telur-online.apk` dari folder utama proyek. Akun toko memakai [server Railway](https://toko-indo-telur-production.up.railway.app/) melalui HTTPS. Untuk login pertama, sambungkan HP ke internet dan tunggu sampai katalog muncul. PC toko boleh dimatikan. Jika server lambat merespons, periksa [status API](https://toko-indo-telur-production.up.railway.app/api/health) di browser HP.
+Pasang `dist/Kasir-Indo-Telur-online.apk` dari folder utama proyek. Alamat resmi [aplikasi web di Railway](https://toko-indo-telur-production-4d7958a0.up.railway.app/) menggunakan HTTPS. Untuk login pertama, sambungkan HP ke internet dan tunggu sampai katalog muncul. PC toko boleh dimatikan. Jika server lambat merespons, periksa [status API](https://toko-indo-telur-production-4d7958a0.up.railway.app/api/health) di browser HP.
+
+> **Catatan APK online:** Skrip build masih menunjuk ke deployment lama. Pastikan APK yang dibagikan sudah memakai server resmi sebelum login. Status API di browser tidak membuktikan alamat yang tertanam di APK.
 
 Versi online dan lokal bisa dipasang berdampingan. Masing-masing menyimpan sesi, antrean nota dan pilihan printernya sendiri. Selesaikan sinkronisasi nota lama di versi lokal sebelum menghapusnya. Di versi online, pilih kembali printer Bluetooth pada cetakan pertama.
 
