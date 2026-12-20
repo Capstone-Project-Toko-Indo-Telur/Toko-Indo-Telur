@@ -27,7 +27,7 @@ function localServer() {
   return url
 }
 
-const url = online ? new URL('https://toko-indo-telur-production.up.railway.app') : localServer()
+const url = online ? new URL('https://toko-indo-telur-production-4d7958a0.up.railway.app') : localServer()
 const env = { ...process.env, VITE_ANDROID_API_ORIGIN: url.origin }
 if (process.platform === 'win32' && !env.ANDROID_HOME && !env.ANDROID_SDK_ROOT) {
   env.ANDROID_HOME = join(env.LOCALAPPDATA, 'Android', 'Sdk')
