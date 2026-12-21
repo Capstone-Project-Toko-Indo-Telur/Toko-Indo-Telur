@@ -63,7 +63,7 @@ const tag = 'apk-v' + versionName
 const manifest = {
   versionCode, versionName,
   packageId: 'id.indotelur.kasir.' + channel,
-  url: 'https://github.com/Naufal-oboy/Toko-Indo-Telur/releases/download/' + tag + '/Kasir-Indo-Telur-' + channel + '.apk',
+  url: 'https://github.com/Capstone-Project-Toko-Indo-Telur/Toko-Indo-Telur/releases/download/' + tag + '/Kasir-Indo-Telur-' + channel + '.apk',
   size: statSync(apk).size,
   sha256: createHash('sha256').update(readFileSync(apk)).digest('hex'),
 }

@@ -100,7 +100,7 @@ app.use("/api/auth", express.json(), authRoutes);
 // Auth runs before the 10 MB restore parser so anonymous requests are rejected without reading big bodies.
 app.use("/api/dashboard", requireAuth);
 app.use("/api/dashboard/restore", restoreRateLimiter, express.json({ limit: "10mb" }));
-app.use("/api/dashboard", express.json(), dashboardRoutes);
+app.use("/api/dashboard", express.json({ limit: "1mb" }), dashboardRoutes);
 // Sandbox needs a tighter limit before the shared parser. Meta retains its raw HMAC body.
 app.post(sandboxRoute, createRateLimiter({ max: 60, windowMs: 60000 }),
   authorizeSandbox, express.json({ limit: "64kb", inflate: false }), receiveSandbox,

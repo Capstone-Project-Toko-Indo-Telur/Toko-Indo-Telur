@@ -1,5 +1,11 @@
 import { Router } from "express";
-import { pool } from "../config/database.js";
+import { pool as databasePool } from "../config/database.js";
+import { AsyncLocalStorage } from "node:async_hooks";
+const syncTransaction = new AsyncLocalStorage();
+const pool = {
+  query: (...args) => (syncTransaction.getStore() || databasePool).query(...args),
+  connect: () => databasePool.connect(),
+};
 import { PRODUCT_RANKING_SQL, CUSTOMER_RANKING_SQL, TANGGAL_ACUAN } from "../utils/ranking.sql.js";
 
 const router = Router();
@@ -93,6 +99,7 @@ function productInput(body) {
 }
 
 async function atomic(work) {
+  if (syncTransaction.getStore()) return work(syncTransaction.getStore());
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -163,7 +170,51 @@ router.use((req, _res, next) => {
   next();
 });
 
-router.get("/", async (_req, res) => reply(res, await consistentSnapshot()));
+router.get("/", async (req, res) => {
+  const data = await consistentSnapshot();
+  const { rows } = await pool.query("SELECT value FROM device_profiles WHERE user_id=$1", [req.user.id]);
+  reply(res, { ...data, profile: rows[0]?.value ?? null });
+});
+
+router.put('/profile', async (req, res) => {
+  const value = { storeName: text(req.body.storeName, 'Nama toko', 100, true),
+    storeAddress: text(req.body.storeAddress, 'Alamat', 160, true), photo: req.body.photo || '' };
+  if (typeof value.photo !== 'string' || value.photo.length > 500000 ||
+      (value.photo && !/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(value.photo))) fail('Foto tidak valid.');
+  await pool.query('INSERT INTO device_profiles VALUES ($1,$2) ON CONFLICT (user_id) DO UPDATE SET value=EXCLUDED.value', [req.user.id, value]);
+  reply(res, value);
+});
+
+// Reuse validated routes inside one transaction with a durable, per-user deduplication ledger.
+router.post('/offline-sync', async (req, res) => {
+  const { operationId, path, method, body } = req.body;
+  if (!uuid.test(operationId || '') || ![
+    ['POST', /^\/(customers|products|product-units|income|receipts)$/],
+    ['PUT', /^\/(customers|products)\/[1-9]\d*$/],
+    ['PUT', /^\/profile$/], ['PUT', /^\/receipts\/[^/]+\/draft$/],
+    ['PATCH', /^\/receipts\/[^/]+\/(status|payment)$/],
+    ['DELETE', /^\/(products|income)\/[1-9]\d*$/],
+  ].some(([verb, pattern]) => method === verb && typeof path === 'string' && pattern.test(path))) fail('Perubahan offline tidak valid.');
+  const request = { path, method, body: body ?? null };
+  const result = await atomic(async client => {
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [req.user.id + ':' + operationId]);
+    const { rows } = await client.query('SELECT request,response FROM offline_changes WHERE user_id=$1 AND operation_id=$2', [req.user.id, operationId]);
+    if (rows.length) {
+      const { rows: [same] } = await client.query('SELECT $1::jsonb = $2::jsonb AS ok', [rows[0].request, request]);
+      if (!same.ok) fail('ID perubahan sudah dipakai untuk data berbeda.', 409);
+      return rows[0].response;
+    }
+    const data = await syncTransaction.run(client, () => new Promise((resolve, reject) => {
+      const nested = { method, url: path, body: body ?? {}, user: req.user, headers: {}, get: () => undefined };
+      const response = { statusCode: 200, status(code) { this.statusCode = code; return this; },
+        json(value) { if (this.statusCode >= 400 || !value.success) reject(Object.assign(new Error(value.message || 'Sinkronisasi gagal.'), { status: this.statusCode })); else resolve(value.data); } };
+      router.handle(nested, response, error => reject(error || Object.assign(new Error('Rute tidak ditemukan.'), { status: 404 })));
+    }));
+    await client.query('INSERT INTO offline_changes (user_id,operation_id,request,response) VALUES ($1,$2,$3,$4)', [req.user.id, operationId, request, JSON.stringify(data)]);
+    return data;
+  });
+  reply(res, result);
+});
 
 async function saveProductUnit(client, value) {
   const name = text(value, "Satuan", 32, true);

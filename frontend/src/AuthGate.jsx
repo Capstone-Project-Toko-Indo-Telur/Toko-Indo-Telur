@@ -3,6 +3,7 @@ import './AuthGate.css'
 import { apiRequest, unauthorizedEvent } from './dashboardApi.js'
 import { restrictToOffline } from './apiFetch.js'
 import { offlineAuth } from './offlineAuth.js'
+import { loginAttempt } from './loginAttempt.js'
 import { readDashboardProfile } from './DashboardProfile.jsx'
 import { panelShapes, sweepFrames } from './loginWave.js'
 
@@ -277,21 +278,22 @@ function LoginPage({ signIn, notice: initialNotice }) {
     event.preventDefault()
     const password = new FormData(event.currentTarget).get('password')
     run(async () => {
-      let account
+      let result
       try {
-        if (offlineAuth && !navigator.onLine) throw Object.assign(new Error(), { offline: true })
-        if (logoutPending() || logoutRequest) await finishLogout()
-        account = await apiRequest('/api/auth/login', 'POST', { username, password })
+        result = await loginAttempt({ username, password, offlineAuth, onlineLogin: async () => {
+          if (logoutPending() || logoutRequest) await finishLogout()
+          return apiRequest('/api/auth/login', 'POST', { username, password })
+        } })
       } catch (error) {
         if (error.data?.attemptsLeft !== undefined) {
           hitEgg(error.data)
           if (error.data.attemptsLeft) error.message += ` Sisa ${error.data.attemptsLeft} percobaan.`
         }
-        // An explicit server response (including 401, 429 and 5xx) is never a local login.
-        if (offlineAuth && error.status === 401) await offlineAuth.rejected(username, password)
-        if (!offlineAuth || !error.offline || error.status) throw error
-        const grant = await offlineAuth.unlock(username, password)
-        signIn(grant.account, { offlineUntil: grant.expiresAt, unlocked: true })
+        throw error
+      }
+      const { account, grant: offlineGrant } = result
+      if (offlineGrant) {
+        signIn(account, { offlineUntil: offlineGrant.expiresAt, unlocked: true })
         return
       }
       const grant = await offlineAuth?.enroll(account, password).catch(() => null)
@@ -479,7 +481,6 @@ export default function AuthGate({ children }) {
     async function restore() {
       const cached = readCachedAccount()
       try {
-        if (offlineAuth && !navigator.onLine) throw Object.assign(new Error(), { offline: true })
         if (cached?.unlocked && logoutPending()) await finishLogout()
         const account = await apiRequest('/api/auth/me', 'GET', undefined, controller.signal)
         if (controller.signal.aborted) return
@@ -548,25 +549,27 @@ export default function AuthGate({ children }) {
       }
       checking = true
       try {
-        if (offlineAuth && !offlineUntil && !navigator.onLine) {
-          const grant = await offlineAuth.resume(account).catch(() => null)
-          if (signal.aborted || navigator.onLine) return
-          if (!grant) return requireLogin('Akses offline belum aktif atau sudah berakhir. Masuk lagi saat online.')
-          signIn(grant.account, { offlineUntil: grant.expiresAt })
-          return
-        }
         if (offlineUntil && Date.now() >= offlineUntil) return requireLogin('Akses offline berakhir. Masuk online lagi untuk menyinkronkan nota.')
-        if (!navigator.onLine) return
+        if (!offlineAuth && !navigator.onLine) return
         if (logoutPending() || logoutRequest) await finishLogout()
         const remote = await apiRequest('/api/auth/me', 'GET', undefined, signal)
         if (signal.aborted) return
-        if (remote.id !== account.id || remote.username !== account.username) {
+        if (remote.id !== account.id) {
           await offlineAuth?.forget(account.id).catch(() => {})
           if (!signal.aborted) requireLogin('Akun server berbeda. Masuk lagi dengan akun pembuat nota.')
           return
         }
-        if (offlineUntil && navigator.onLine) signIn(remote)
+        if (offlineUntil || remote.username !== account.username || remote.displayName !== account.displayName) signIn(remote)
       } catch (error) {
+        if (!signal.aborted && offlineAuth && !offlineUntil && error.offline && !error.status) {
+          const grant = await offlineAuth.resume(account).catch(() => null)
+          if (signal.aborted) return
+          // A network interruption must not sign out an already open, authenticated screen.
+          // A fresh offline launch still requires the valid stored grant in restore().
+          if (!grant) return
+          signIn(grant.account, { offlineUntil: grant.expiresAt })
+          return
+        }
         if (signal.aborted || !sessionRejected(error)) return
         await offlineAuth?.forget(account.id).catch(() => {})
         if (!signal.aborted) requireLogin(expiredNotice)

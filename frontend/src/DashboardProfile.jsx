@@ -13,9 +13,9 @@ const defaultProfile = {
   photo: '',
 }
 
-export function readDashboardProfile() {
+export function readDashboardProfile(scope = '') {
   try {
-    const saved = JSON.parse(localStorage.getItem(profileKey))
+    const saved = JSON.parse(localStorage.getItem(profileKey + (scope ? ':' + scope : '')))
     const profile = { ...defaultProfile }
     for (const [key, , maxLength] of profileFields) {
       const value = saved?.[key]
@@ -33,8 +33,8 @@ export function readDashboardProfile() {
   }
 }
 
-export function saveDashboardProfile(profile) {
-  localStorage.setItem(profileKey, JSON.stringify(profile))
+export function saveDashboardProfile(profile, scope = '') {
+  localStorage.setItem(profileKey + (scope ? ':' + scope : ''), JSON.stringify(profile))
 }
 
 export function ProfileAvatar({ profile }) {
@@ -94,7 +94,7 @@ export function ProfileDialog({ profile, save, close }) {
     }
   }
 
-  function submit(event) {
+  async function submit(event) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
     const fields = Object.fromEntries(profileFields.map(([key]) => [key, form.get(key).trim()]))
@@ -103,7 +103,7 @@ export function ProfileDialog({ profile, save, close }) {
       return
     }
     try {
-      save({ ...fields, photo })
+      await save({ ...fields, photo })
       dialog.current.close()
     } catch {
       setError('Pengaturan tidak bisa disimpan di browser ini.')

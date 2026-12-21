@@ -10,7 +10,7 @@ import { Pagination, usePagination } from './Pagination.jsx'
 import { ProfileAvatar, ProfileDialog, readDashboardProfile, saveDashboardProfile } from './DashboardProfile.jsx'
 import {
   apiRequest,
-  dashboardRequest,
+  dashboardRequest as remoteDashboardRequest,
   readReceiptQueue,
   removeReceiptQueueEntry,
   saveReceiptQueue,
@@ -19,6 +19,7 @@ import {
 } from './dashboardApi.js'
 import { availableCatalog, readOfflineCatalog, saveOfflineCatalog } from './offlineCatalog.js'
 import { offlineAuth } from './offlineAuth.js'
+import { createLocalWorkspace } from './localWorkspace.js'
 
 const productIcons = [
   ['egg', 'Telur'], ['grain', 'Beras'], ['oil', 'Minyak'], ['candy', 'Gula'], ['bread', 'Tepung'],
@@ -424,9 +425,16 @@ function Sidebar({ view, setView, pendingCount, profile, editProfile, signOut })
 }
 
 export default function ReceiptPage({ initialView = 'new', account, setAccount, signOut, offlineUntil, offlineUnavailable }) {
-  const queueOwner = offlineAuth ? account.id : undefined
-  const [localProfile, setProfile] = useState(readDashboardProfile)
-  // The name belongs to the login account; photo and store titles stay per device.
+  const queueOwner = account.id
+  const workspaceScope = (import.meta.env.VITE_ANDROID_API_ORIGIN || location.origin) + ':' + account.id
+  const offlineState = useRef(offlineUntil)
+  useLayoutEffect(() => { offlineState.current = offlineUntil }, [offlineUntil])
+  const [workspace] = useState(() => createLocalWorkspace(localStorage,
+    workspaceScope,
+    remoteDashboardRequest, () => !offlineState.current && navigator.onLine))
+  const dashboardRequest = workspace.request
+  const [localProfile, setProfile] = useState(() => workspace.view().profile || readDashboardProfile(workspaceScope))
+  // Store settings and cached work are scoped to the server and account.
   const profile = { ...localProfile, name: account.displayName }
   const [editingProfile, setEditingProfile] = useState(false)
   const [directory, setDirectory] = useState([])
@@ -498,9 +506,11 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
     navigate()
   }
 
-  function saveProfile(values) {
-    saveDashboardProfile(values)
+  async function saveProfile(values) {
+    await dashboardRequest('/profile', 'PUT', values)
+    saveDashboardProfile(values, workspaceScope)
     setProfile(values)
+    void refresh()
     notify('success', 'Pengaturan profil disimpan.')
   }
 
@@ -527,7 +537,10 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
   }
 
   async function applySnapshot(data) {
-    const capturedAt = new Date().toISOString()
+    if (data.profile) { saveDashboardProfile(data.profile, workspaceScope); setProfile(data.profile) }
+    setCustomer(current => current ? workspace.resolve(current) : current)
+    setQuantities(current => Object.fromEntries(Object.entries(current).map(([key, value]) => [workspace.resolve(key), value])))
+    const capturedAt = data.capturedAt || new Date().toISOString()
     catalogLoaded.current = true
     setCatalogAt(capturedAt)
     setDirectory(data.customers)
@@ -537,12 +550,12 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
     setIncomeEntries(data.incomeEntries ?? [])
     setLastBackup(data.lastBackup ? formatBackupDate(new Date(data.lastBackup)) : 'Belum ada backup')
     setLastSync(data.lastSync ? formatBackupDate(new Date(data.lastSync)) : '')
-    setLoadError('')
+    setLoadError(workspace.connectionError())
     const sentIds = new Set(data.receipts.map((receipt) => receipt.clientId))
-    const remaining = queueRef.current.filter(({ payload }) => !sentIds.has(payload.clientId))
-    if (remaining.length !== queueRef.current.length) updateQueue(remaining)
+    const remaining = workspace.resolve(queueRef.current.filter(({ payload }) => !sentIds.has(payload.clientId)))
+    if (JSON.stringify(remaining) !== JSON.stringify(queueRef.current)) updateQueue(remaining)
     try {
-      await saveOfflineCatalog({ customers: data.customers, items: data.items, productUnits: data.productUnits ?? [], capturedAt })
+      await saveOfflineCatalog({ ...data, capturedAt }, workspaceScope)
       setCacheError(false)
     } catch {
       setCacheError(true)
@@ -565,12 +578,14 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
       if (signal?.aborted) return
       setLoadError(error.message)
       if (!catalogLoaded.current) {
-        const cached = await readOfflineCatalog().catch(() => null)
+        const cached = await readOfflineCatalog(workspaceScope).catch(() => null)
         if (!signal?.aborted && !catalogLoaded.current && cached) {
           catalogLoaded.current = true
           setDirectory(cached.customers)
           setItems(cached.items)
           setCustomUnits(cached.productUnits ?? [])
+          setReceipts(cached.receipts ?? [])
+          setIncomeEntries(cached.incomeEntries ?? [])
           setCatalogAt(cached.capturedAt)
         }
       }
@@ -584,10 +599,12 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
       if (!automatic) notify('warning', 'Nota belum terkirim.', 'Tunggu koneksi dan verifikasi akun sebelum menyinkronkan.')
       return
     }
-    const hasPending = queueRef.current.some((entry) => includeFailed || !entry?.receipt?.failed)
+    const hasPending = workspace.pending().length || queueRef.current.some((entry) => includeFailed || !entry?.receipt?.failed)
     if (!hasPending) return
     await mutate(async () => {
+      await workspace.sync()
       const result = await syncQueuedReceipts({
+        sendReceipt: (payload, signal) => dashboardRequest('/receipts', 'POST', payload, signal),
         readQueue: () => queueRef.current,
         writeQueue: updateQueue,
         deferRemoval: true,
@@ -633,7 +650,9 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
     }
     window.addEventListener('online', online)
     window.addEventListener('offline', offline)
+    const syncTimer = setInterval(() => { if (!document.hidden) void loadDashboard(controller.signal) }, 30000)
     return () => {
+      clearInterval(syncTimer)
       controller.abort()
       window.removeEventListener('online', online)
       window.removeEventListener('offline', offline)
@@ -760,7 +779,7 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
     const adjusted = adjustDraftStock(receipt.quantities, availableCatalog(catalog, queueRef.current), receipt.lines)
     setQuantities(adjusted.quantities)
     setDraftStockNotice(adjusted)
-    if (receipt.local) setNotice('Sinkronkan draft ini sebelum menyimpan perubahan.')
+    if (receipt.local) setNotice('Perubahan draft disimpan di perangkat dan dikirim saat koneksi kembali.')
     else setNotice('Melanjutkan draft ' + number + '. Harga mengikuti katalog saat ini.' +
       (stockVerified ? '' : ' Stok terbaru belum bisa diperiksa.'))
   }
@@ -788,7 +807,15 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
       const lines = selectedItems.map(({ key, name, unit, quantity, price }) => ({ key, name, unit, quantity, price }))
       const items = lines.map(({ key, quantity, price }) => ({ key, quantity, price }))
       if (editingDraft) {
-        if (editingDraft.local) throw new Error('Sinkronkan draft ini sebelum menyimpan perubahan.')
+        if (editingDraft.local) {
+          const entry = queueRef.current.find(x => x.receipt.number === editingDraft.number)
+          if (!entry || !entry.receipt.unsent) throw new Error('Nota sudah dikirim. Muat ulang sebelum mengedit.')
+          updateQueue(upsertReceiptQueueEntry(queueRef.current, {
+            payload: { ...entry.payload, status: saveAs, items },
+            receipt: { ...entry.receipt, status: saveAs, lines, quantities, total, failed: false, unsent: true },
+          }))
+          openView('history'); notify('success', 'Perubahan draft tersimpan di perangkat.'); return
+        }
         let saved
         try {
           saved = await dashboardRequest('/receipts/' + encodeURIComponent(editingDraft.number) + '/draft', 'PUT', { status: saveAs, items })
@@ -832,7 +859,8 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
       updateQueue(upsertReceiptQueueEntry(queueRef.current, entry))
       if (unsent) {
         setLoadError('Server tidak dapat dijangkau.')
-        openView('new')
+        openView(saveAs === 'ready' ? 'history' : 'new')
+        if (saveAs === 'ready') setReceiptNumber(receipt.number)
         notify('warning', 'Nota tersimpan di antrean perangkat.', saveAs === 'ready'
           ? 'Stok tersedia di perangkat ini sudah dikurangi sementara.' : 'Draft tidak mengurangi stok.')
         return
@@ -853,8 +881,10 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
           await refresh()
           throw error
         }
+        if (error.unsent) updateQueue(upsertReceiptQueueEntry(queueRef.current, { payload, receipt: { ...receipt, unsent: true } }))
         setLoadError(error.message)
-        openView('new')
+        openView(saveAs === 'ready' ? 'history' : 'new')
+        if (saveAs === 'ready') setReceiptNumber(receipt.number)
         notify('warning', 'Nota tersimpan di antrean perangkat.', 'Buka menu Sinkron saat koneksi kembali.')
         return
       }
@@ -919,6 +949,7 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
   }
 
   async function restoreBackup(data, filename) {
+    if (workspace.pending().length) { notify('warning', 'Selesaikan antrean perubahan sebelum memulihkan backup.'); return }
     if (!await askConfirmation('Pulihkan backup dari ' + filename + '?',
       'Menggunakan file backup akan mengosongkan database dan menggantinya dengan file backup, apakah anda yakin?')) return
     return mutate(async () => {
@@ -929,6 +960,7 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
   }
 
   async function syncReceipts() {
+    await mutate(async () => { await workspace.sync(); await refresh() }, 'Sinkronisasi perubahan gagal.', 'sync')
     await syncQueueEntries({ includeFailed: true, automatic: false })
   }
 
@@ -1011,6 +1043,21 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
 
         <main className="nota-content">
           {loading && <p className="nota-message" role="status">Memuat data toko…</p>}
+          {workspace.pending().length > 0 && <div className="nota-message" role="status">
+            <p>{workspace.pending().length} perubahan tersimpan di perangkat, belum dikonfirmasi server.</p>
+            <button disabled={busy} onClick={syncReceipts}>Sinkronkan perubahan</button>
+            {workspace.pending()[0]?.error && <><p>{workspace.pending()[0].error}</p><button disabled={busy} onClick={async () => {
+              const pending = workspace.pending()[0]
+              if (await askConfirmation('Batalkan perubahan gagal?', 'Perubahan ini beserta perubahan lokal yang bergantung padanya akan dibatalkan. Data server tetap dipertahankan.')) {
+                await mutate(async () => {
+                  if (pending.localId && queueRef.current.some(entry => JSON.stringify(entry.payload).includes(pending.localId))) {
+                    throw new Error('Masih ada nota yang memakai data ini. Batalkan nota tersebut di menu Sinkron terlebih dahulu.')
+                  }
+                  workspace.discard(pending.operationId); await refresh()
+                }, 'Perubahan belum bisa dibatalkan.')
+              }
+            }}>Batalkan perubahan gagal</button></>}
+          </div>}
           {offlineUnavailable && <p className="nota-message" role="status">Akses offline belum aktif. Masuk ulang saat online untuk mengaktifkannya.</p>}
           {!loading && (offlineUntil || !isOnline || loadError) && <div className="nota-draft-stock-notice" role="status">
             <Icon name="info" />
@@ -1473,7 +1520,7 @@ function FinanceView({ receipts, entries, add, remove, busy, offline, exportRepo
         <div><h1>Catatan keuangan</h1><p>Ringkasan dan riwayat pemasukan usaha dalam satu tempat.</p></div>
         <div className="nota-finance-actions">
           <ReportExport disabled={!visible.length || busy} exporting={exporting} onExport={exportFinance} />
-          <button type="button" className="nota-primary" disabled={busy || offline} title={offline ? 'Sambungkan ke server untuk mencatat pemasukan.' : undefined}
+          <button type="button" className="nota-primary" disabled={busy} title={offline ? 'Disimpan lokal dan disinkronkan nanti.' : undefined}
             aria-haspopup="dialog" onClick={() => setAdding(true)}>+ Pemasukan</button>
         </div>
       </div>
@@ -1517,7 +1564,7 @@ function FinanceView({ receipts, entries, add, remove, busy, offline, exportRepo
                 <td>{record.category}</td>
                 <td><span className="nota-finance-in">Masuk</span></td>
                 <td className="nota-finance-amount">+{money(record.amount)}</td>
-                <td>{record.entry && <button type="button" className="nota-finance-remove" disabled={busy || offline}
+                <td>{record.entry && <button type="button" className="nota-finance-remove" disabled={busy}
                   aria-label={'Hapus pemasukan ' + record.title} onClick={() => remove(record.entry)}><Icon name="trash" /></button>}</td>
               </tr>
             ))}

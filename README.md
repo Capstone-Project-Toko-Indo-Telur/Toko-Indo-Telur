@@ -4,6 +4,8 @@
 
 [Panduan APK kasir Android untuk Wi-Fi lokal dan penggunaan offline](./docs/apk-lokal.md)
 
+[Penyimpanan offline lengkap dan migrasi untuk APK 1.11](./docs/offline-workspace.md)
+
 **WhatsApp QA:** [360dialog Sandbox](./docs/360dialog-sandbox.md) mendukung QA lokal atau [Railway Staging dengan Hugging Face](./docs/360dialog-sandbox.md#railway-staging) untuk satu identitas uji. Outbound nonaktif secara default. Default aplikasi tetap Meta; Baileys dan HMAC Meta tetap tersedia. Jangan arahkan tunnel langsung ke backend.
 
 Sistem Nota Digital & Chatbot Toko Indo Telur adalah aplikasi kasir berbasis web dan layanan AI untuk membantu usaha grosir sembako Toko Indo Telur di Kota Bontang membuat nota lebih cepat, mengelola produk dan pelanggan, mencatat pergerakan stok, serta memberikan respons awal terhadap pesan pelanggan via simulator chatbot.
@@ -112,7 +114,7 @@ npm.cmd run preview
 
 Buka alamat preview yang ditampilkan Vite, biasanya [http://localhost:4173/nota-baru](http://localhost:4173/nota-baru). Buka halaman sekali selagi online dan tunggu katalog muncul agar halaman dan data toko dapat disimpan. Kemudian putuskan koneksi, muat ulang halaman, dan buat nota. Setelah koneksi kembali, pilih **Sinkron → Sinkronkan sekarang**. Jika stok atau harga berubah, pilih **Tinjau nota** pada baris yang gagal.
 
-Service Worker tersedia pada versi build melalui HTTPS atau localhost. Data offline tersimpan per browser dan per alamat web. Stok dan harga offline adalah salinan terakhir, sedangkan perubahan produk, pelanggan, dan backup tetap memerlukan koneksi ke server. Untuk APK Android, lihat [panduan APK lokal](docs/apk-lokal.md); login online diperlukan sebelum menggunakan izin offline terbatas.
+Service Worker tersedia pada versi build melalui HTTPS atau localhost. Produk, pelanggan, riwayat, pemasukan, satuan dan tampilan toko tersimpan lokal menurut server dan akun. Perubahan dari formulir yang tersedia masuk antrean persisten dan tersinkron otomatis saat terhubung. Stok/harga tetap diperiksa ulang server; konflik ditampilkan untuk ditinjau. Pemulihan backup serta pengaturan kredensial akun memerlukan server. APK 1.11 membutuhkan migration `018_offline_changes.sql`; lihat [panduan offline lengkap](docs/offline-workspace.md). Login online diperlukan sebelum menggunakan izin offline APK.
 
 ## Latar belakang
 
@@ -173,7 +175,7 @@ Pilihan di bawah mengikuti Project Plan; komponen yang belum diputuskan **tidak 
 | REST API AI | **FastAPI** | Diimplementasikan di `ai-service/` dan terdeploy publik di Hugging Face Spaces |
 | Backend aplikasi | Node.js + Express | API produk, pelanggan, nota, pembayaran, backup, sinkronisasi, dan chatbot/webhook tersedia |
 | Database online | PostgreSQL + `pg` untuk produk, stok, transaksi, dan sinkronisasi | Migration `001`–`014` tersedia; baseline QA historis sampai 013 |
-| Penyimpanan offline | `localStorage` browser (`indo-telur-receipt-queue-v1`) dan berkas cadangan JSON v2 | Antrean transaksi offline tersedia; offline-first katalog penuh belum diimplementasikan |
+| Penyimpanan offline | Snapshot dan antrean perubahan `localStorage`, cache IndexedDB, backup JSON v2 | Produk, pelanggan, nota, pemasukan, satuan dan tampilan toko disimpan lokal; sinkronisasi dengan ID operasi tetap dan penanganan konflik |
 | Deployment | Hosting publik untuk web dan API | Railway: <https://toko-indo-telur-production-4d7958a0.up.railway.app/> (dilaporkan operator), [Health API](https://toko-indo-telur-production-4d7958a0.up.railway.app/api/health); database: PostgreSQL melalui Neon; AI Service di Hugging Face Spaces: https://winsencoded-toko-indo-telur-ai.hf.space |
 | Integrasi chat | WhatsApp dan simulator | Meta webhook dan Baileys tersedia; balasan live berhasil menurut operator, stabilitas Railway belum tuntas |
 | Printer | Iware ZJ-5809, kertas 58 mm | Pencetakan 58 mm via browser telah dicoba dan berhasil pada printer fisik |

@@ -2,9 +2,7 @@
 
 ## Kasir Indo Telur Online
 
-Pasang `dist/Kasir-Indo-Telur-online.apk` dari folder utama proyek. Alamat resmi [aplikasi web di Railway](https://toko-indo-telur-production-4d7958a0.up.railway.app/) menggunakan HTTPS. Untuk login pertama, sambungkan HP ke internet dan tunggu sampai katalog muncul. PC toko boleh dimatikan. Jika server lambat merespons, periksa [status API](https://toko-indo-telur-production-4d7958a0.up.railway.app/api/health) di browser HP.
-
-> **Catatan APK online:** Skrip build masih menunjuk ke deployment lama. Pastikan APK yang dibagikan sudah memakai server resmi sebelum login. Status API di browser tidak membuktikan alamat yang tertanam di APK.
+Pasang `dist/Kasir-Indo-Telur-online.apk` dari folder utama proyek. Akun toko memakai [server Railway](https://toko-indo-telur-production-4d7958a0.up.railway.app/) melalui HTTPS. Untuk login pertama, sambungkan HP ke internet dan tunggu sampai katalog muncul. PC toko boleh dimatikan. Jika server lambat merespons, periksa [status API](https://toko-indo-telur-production-4d7958a0.up.railway.app/api/health) di browser HP.
 
 Versi online dan lokal bisa dipasang berdampingan. Masing-masing menyimpan sesi, antrean nota dan pilihan printernya sendiri. Selesaikan sinkronisasi nota lama di versi lokal sebelum menghapusnya. Di versi online, pilih kembali printer Bluetooth pada cetakan pertama.
 
@@ -34,7 +32,7 @@ APK memuat tampilan kasir langsung dari perangkat. Backend Express dan PostgreSQ
 3. Aktifkan mode pesawat, tutup dan buka kembali aplikasi, lalu buat nota memakai produk dan pelanggan yang sudah dimuat. Nota masuk ke antrean perangkat.
 4. Sambungkan kembali ke Wi-Fi toko dan buka menu **Sinkron**. Jika masih ada antrean, tekan **Sinkronkan sekarang**. Periksa nomor nota di **Riwayat** setelah berhasil.
 
-Saat offline, data produk dan pelanggan mengikuti salinan terakhir di HP. Perubahan katalog, pemulihan backup, dan sinkronisasi membutuhkan backend. Simpan data aplikasi sampai seluruh nota terkirim. Menghapus data APK juga menghapus antrean lokal.
+Mulai APK 1.11, produk, pelanggan, satuan, riwayat, pemasukan dan tampilan toko disimpan lokal; perubahan katalog/pelanggan juga bisa dibuat offline dan dikirim saat koneksi kembali. Pemulihan backup dan pengaturan kredensial akun masih membutuhkan backend. Terapkan migration `018_offline_changes.sql` sebelum memakai versi ini. Ikuti [panduan offline lengkap](offline-workspace.md). Simpan data aplikasi sampai seluruh perubahan terkirim; menghapus data APK juga menghapus antrean lokal.
 
 ## Cetak langsung ke printer Bluetooth 58 mm
 

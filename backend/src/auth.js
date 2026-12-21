@@ -98,6 +98,10 @@ export async function requireAuth(req, res, next) {
       WHERE s.token_hash = $1 AND s.expires_at > NOW()
     `, [hashToken(token)]);
     if (user) {
+      // Renew an existing valid session; revoked sessions (password changes/logout) never reach here.
+      const renewed = await pool.query('UPDATE user_sessions SET expires_at=NOW() + make_interval(secs => $2) WHERE token_hash=$1 AND expires_at > NOW()', [hashToken(token), sessionMaxAgeSeconds]);
+      if (!renewed.rowCount) return res.status(401).json({ success: false, message: 'Sesi berakhir. Masuk lagi untuk melanjutkan.' });
+      setSessionCookie(res, token);
       req.user = publicUser(user);
       req.sessionTokenHash = hashToken(token);
       return next();

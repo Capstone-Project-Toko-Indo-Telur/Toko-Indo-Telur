@@ -26,7 +26,7 @@ import java.util.concurrent.Executors;
 /** Updates only this app, from our release repository, after explicit user action. */
 @CapacitorPlugin(name = "AppUpdater")
 public class AppUpdater extends Plugin {
-    private static final String RELEASES = "https://github.com/Naufal-oboy/Toko-Indo-Telur/releases/";
+    private static final String RELEASES = "https://github.com/Capstone-Project-Toko-Indo-Telur/Toko-Indo-Telur/releases/";
     private final AtomicBoolean downloading = new AtomicBoolean(false);
     private volatile JSONObject candidate;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();

@@ -1,5 +1,9 @@
 # Pembaruan APK dari aplikasi
 
+Rilis saat ini: **1.11 (versionCode 12)**, tag **`apk-v1.11`**. Memerlukan backend terbaru dan migration `018_offline_changes.sql` untuk antrean perubahan offline. Ikuti [panduan penyimpanan offline](offline-workspace.md) sebelum memasang atau menerbitkan APK ini.
+
+Versi 1.9 (versionCode 10) memakai backend `https://toko-indo-telur-production-4d7958a0.up.railway.app` dan sumber pembaruan Organization `Capstone-Project-Toko-Indo-Telur/Toko-Indo-Telur`. Untuk berpindah dari APK 1.8 yang masih membaca repo lama, pasang APK 1.9 secara manual di atas instalasi lama, tanpa uninstall. Rilis hasil build ini menggunakan tag `apk-v1.9`. Pastikan variable `FRONTEND_URL` pada service Railway juga diubah ke domain baru; perubahan kode tidak mengubah Variables Railway secara otomatis.
+
 Mulai versi 1.8 (versionCode 9), APK mengecek versi saat dibuka dan saat koneksi kembali online. Jika tersedia versi lebih baru, pemberitahuan dapat dibuka atau ditunda. Pengecekan manual ada di profil → Foto & tampilan toko → Periksa pembaruan aplikasi. Kegagalan pengecekan otomatis tidak menghalangi kasir bekerja offline.
 
 APK lama harus dipasangi versi 1.8 secara manual **satu kali**, tanpa uninstall. Pembaruan berikutnya dapat dimulai dengan tombol **Unduh dan pasang**. Android tetap meminta izin instalasi dari aplikasi ini dan konfirmasi Update. Setelah mengaktifkan izin, kembali dan tekan tombol lagi. Simpan nota yang sedang dikerjakan sebelum memasang pembaruan.
@@ -19,10 +23,10 @@ APK lama harus dipasangi versi 1.8 secara manual **satu kali**, tanpa uninstall.
    - `update-online.json`
    - `Kasir-Indo-Telur-lokal.apk`
    - `update-lokal.json`
-4. Buat GitHub Release pada `Naufal-oboy/Toko-Indo-Telur` dengan tag sesuai output build, misalnya **apk-v1.8**. Unggah keempat file dari build yang sama, lalu publish sebagai **Latest release**, bukan draft/prerelease. File harus dapat diunduh tanpa login. Jangan memasukkan token GitHub ke APK. Jika repo tidak publik, diperlukan lokasi distribusi publik lain dan perubahan URL updater.
+4. Buat GitHub Release pada `Capstone-Project-Toko-Indo-Telur/Toko-Indo-Telur` dengan tag sesuai output build, misalnya **apk-v1.8**. Unggah keempat file dari build yang sama, lalu publish sebagai **Latest release**, bukan draft/prerelease. File harus dapat diunduh tanpa login. Jangan memasukkan token GitHub ke APK. Jika repo tidak publik, diperlukan lokasi distribusi publik lain dan perubahan URL updater.
 5. Uji dari perangkat dengan versi sebelumnya: periksa pembaruan, unduh, izinkan pemasangan, pilih Update, buka kembali aplikasi, pastikan versi baru dan data lokal tetap tersedia. Uji juga pembatalan, koneksi putus, file rusak, serta kedua varian APK.
 
-Sumber metadata: `https://github.com/Naufal-oboy/Toko-Indo-Telur/releases/latest/download/update-online.json` (atau `update-lokal.json`). URL APK dalam metadata menunjuk tag tertentu agar unduhan tidak berubah ketika rilis terbaru berganti. Jangan mengganti APK tanpa membuat ulang metadata checksum-nya. Release berikutnya yang ditandai Latest juga harus menyertakan kedua pasangan file tersebut.
+Sumber metadata: `https://github.com/Capstone-Project-Toko-Indo-Telur/Toko-Indo-Telur/releases/latest/download/update-online.json` (atau `update-lokal.json`). URL APK dalam metadata menunjuk tag tertentu agar unduhan tidak berubah ketika rilis terbaru berganti. Jangan mengganti APK tanpa membuat ulang metadata checksum-nya. Release berikutnya yang ditandai Latest juga harus menyertakan kedua pasangan file tersebut.
 
 **Deploy Railway atau git push saja tidak menerbitkan update APK.** Build dan publish GitHub Release tetap diperlukan. Tidak ada rilis yang otomatis diunggah oleh script build.
 

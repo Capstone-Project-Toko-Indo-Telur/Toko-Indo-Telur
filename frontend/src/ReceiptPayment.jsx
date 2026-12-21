@@ -17,7 +17,7 @@ export default function ReceiptPayment({ receipt, record, busy, offline }) {
 
   async function submit(event) {
     event.preventDefault()
-    if (submitting.current || busy || offline || !eligible) return
+    if (submitting.current || busy || !eligible) return
     submitting.current = true
     setSaving(true)
     setError('')
@@ -39,8 +39,8 @@ export default function ReceiptPayment({ receipt, record, busy, offline }) {
       {methods[receipt.paymentMethod] ?? 'Metode tidak tersedia'} · {paidDate && Number.isFinite(paidDate.getTime())
         ? timestamp.format(paidDate) + ' WITA' : 'Waktu pembayaran tidak tersedia pada data lama'}
     </p>}
-    {receipt.paymentStatus === 'unpaid' && <button className="nota-primary" disabled={!eligible || busy || offline} onClick={() => { setError(''); dialog.current.showModal() }}>Catat Pembayaran</button>}
-    {eligible && offline && <p>Sambungkan ke server untuk mencatat pembayaran.</p>}
+    {receipt.paymentStatus === 'unpaid' && <button className="nota-primary" disabled={!eligible || busy} onClick={() => { setError(''); dialog.current.showModal() }}>Catat Pembayaran</button>}
+    {eligible && offline && <p>Pembayaran disimpan lokal; tunggu sinkronisasi untuk konfirmasi server.</p>}
     <dialog ref={dialog} className="nota-customer-dialog" aria-labelledby="receipt-payment-title"
       onCancel={event => { if (submitting.current) event.preventDefault() }}>
       <form onSubmit={submit}>
@@ -56,7 +56,7 @@ export default function ReceiptPayment({ receipt, record, busy, offline }) {
         </div>
         <footer>
           <button type="button" disabled={saving} onClick={() => dialog.current.close()}>Batal</button>
-          <button type="submit" className="nota-primary" disabled={saving || busy || offline || !eligible} aria-busy={saving}>
+          <button type="submit" className="nota-primary" disabled={saving || busy || !eligible} aria-busy={saving}>
             {saving ? 'Mencatat…' : 'Konfirmasi Pembayaran'}
           </button>
         </footer>

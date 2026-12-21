@@ -41,6 +41,7 @@ try {
   await pool.query(await readFile(new URL("../src/database/migrations/010_income_entries.sql", import.meta.url), "utf8"));
   await pool.query(await readFile(new URL("../src/database/migrations/013_email_recovery.sql", import.meta.url), "utf8"));
   await pool.query(await readFile(new URL("../src/database/migrations/014_qris_payment_method.sql", import.meta.url), "utf8"));
+  await pool.query(await readFile(new URL("../src/database/migrations/018_offline_changes.sql", import.meta.url), "utf8"));
   const { hashPassword } = await import("../src/auth.js");
   await pool.query("INSERT INTO users (username, display_name, password_hash) VALUES ('uji', 'Uji', $1)", [await hashPassword("rahasia-uji")]);
   const { rows: [legacyUnpaid] } = await pool.query("SELECT payment_method, paid_at FROM transactions WHERE client_transaction_id=$1", [legacyUnpaidId]);
@@ -348,7 +349,25 @@ try {
     items: [{ key: postRestoreProduct.key, quantity: 2, price: 15000 }],
   }, 201);
   assert.ok(Number(postRestoreReceipt.number.slice(3)) > Number(offlineSaved.number.slice(3)));
-  console.log("OK: migration pembayaran, pelanggan, produk, stok atomik, nota idempoten, pembayaran, dan backup/pemulihan.");
+  const operationId = randomUUID();
+  const operation = { operationId, path: '/customers', method: 'POST', body: { name: 'Offline customer' } };
+  const [offlineFirst, offlineAgain] = await Promise.all([
+    request('/offline-sync', 'POST', operation), request('/offline-sync', 'POST', operation),
+  ]);
+  assert.deepEqual(offlineFirst, offlineAgain, 'Lost responses must not create duplicate customers');
+  const { rows: [count] } = await pool.query("SELECT count(*)::int AS total FROM customers WHERE name='Offline customer'");
+  assert.equal(count.total, 1);
+  await assert.rejects(request('/offline-sync', 'POST', { ...operation, body: { name: 'Changed' } }));
+  await assert.rejects(request('/offline-sync', 'POST', { operationId: randomUUID(), path: '/restore', method: 'POST', body: {} }));
+  const profile = { storeName: 'Offline shop', storeAddress: 'Bontang', photo: '' };
+  await request('/offline-sync', 'POST', { operationId: randomUUID(), path: '/profile', method: 'PUT', body: profile });
+  assert.deepEqual((await request()).profile, profile);
+  const productOperation = { operationId: randomUUID(), path: '/products', method: 'POST', body: { name: 'Offline egg', category: 'Telur', unit: 'rak', price: 1000, stock: 3 } };
+  const offlineProduct = await request('/offline-sync', 'POST', productOperation);
+  assert.deepEqual(await request('/offline-sync', 'POST', productOperation), offlineProduct);
+  await request('/offline-sync', 'POST', { operationId: randomUUID(), path: '/products/'+offlineProduct.key, method: 'PUT', body: { ...productOperation.body, stock: 10, expectedStock: 999 } }, 409);
+  assert.equal((await request()).items.find(x => x.key === offlineProduct.key).stock, 3);
+  console.log("OK: dashboard, offline replay deduplication, profile persistence and sync route restrictions.");
 } finally {
   if (server) await new Promise((resolve) => server.close(resolve));
   if (pool) await pool.end();

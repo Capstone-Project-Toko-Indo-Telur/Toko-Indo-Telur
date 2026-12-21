@@ -34,11 +34,11 @@ function openDatabase() {
   })
 }
 
-export async function readOfflineCatalog() {
+export async function readOfflineCatalog(scope = 'latest') {
   const db = await openDatabase()
   try {
     return await new Promise((resolve, reject) => {
-      const request = db.transaction(catalogStore).objectStore(catalogStore).get('latest')
+      const request = db.transaction(catalogStore).objectStore(catalogStore).get(scope)
       request.onsuccess = () => resolve(request.result)
       request.onerror = () => reject(request.error)
     })
@@ -47,14 +47,14 @@ export async function readOfflineCatalog() {
   }
 }
 
-export async function saveOfflineCatalog(data) {
+export async function saveOfflineCatalog(data, scope = 'latest') {
   const db = await openDatabase()
   try {
     await new Promise((resolve, reject) => {
       const transaction = db.transaction(catalogStore, 'readwrite')
       transaction.oncomplete = resolve
       transaction.onabort = () => reject(transaction.error)
-      transaction.objectStore(catalogStore).put(data, 'latest')
+      transaction.objectStore(catalogStore).put(data, scope)
     })
   } finally {
     db.close()
