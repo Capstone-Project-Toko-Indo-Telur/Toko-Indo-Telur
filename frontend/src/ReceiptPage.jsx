@@ -2119,7 +2119,14 @@ function ReceiptDetail({ receipt, items, profile, back, updateStatus, busy, noti
     sharingRef.current = true
     setSharing(true)
     try {
-      const name = 'Nota-' + String(receipt.number).replace(/[^a-zA-Z0-9_-]/g, '-') + '.pdf'
+      const filenamePart = (value, fallback) => String(value || fallback)
+        .normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 100) || fallback
+      const name = [
+        filenamePart(receipt.date, 'Tanpa-tanggal'),
+        filenamePart(receipt.customer?.name, 'Pelanggan'),
+        filenamePart(receipt.number, 'Nota'),
+      ].join('-') + '.pdf'
       const blob = createReceiptPdf(slip, receipt.number)
       if (Capacitor.isNativePlatform()) {
         const content = await new Promise((resolve, reject) => {
