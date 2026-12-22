@@ -97,7 +97,7 @@ export async function syncQueuedReceipts({
       // Once a request starts, a timeout cannot tell us whether it was accepted.
       if (entry.receipt.unsent || entry.receipt.failed) {
         const sending = { ...entry, receipt: { ...entry.receipt, unsent: false, failed: false, syncError: '' } }
-        writeQueue(upsertReceiptQueueEntry(readQueue(), sending))
+        await writeQueue(upsertReceiptQueueEntry(readQueue(), sending))
       }
       try {
         const signal = typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(timeoutMs) : undefined
@@ -107,7 +107,7 @@ export async function syncQueuedReceipts({
         // If the connection drops before then, keep the local reservation.
         if (deferRemoval) continue
         const nextQueue = removeReceiptQueueEntry(readQueue(), clientId)
-        writeQueue(nextQueue)
+        await writeQueue(nextQueue)
         onQueueChange?.(nextQueue)
       } catch (error) {
         // An expired session is not the receipt's fault: keep it pending so it syncs after signing in again.
@@ -126,7 +126,7 @@ export async function syncQueuedReceipts({
               }
             : queued,
         )
-        writeQueue(nextQueue)
+        await writeQueue(nextQueue)
         onQueueChange?.(nextQueue)
         if (isOffline) {
           stoppedOffline = true

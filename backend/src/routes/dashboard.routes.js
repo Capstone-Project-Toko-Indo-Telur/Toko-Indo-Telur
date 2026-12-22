@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { pool as databasePool } from "../config/database.js";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { reverseReceipt, recordRefund, validateReversals } from '../services/receipt-reversals.js';
 const syncTransaction = new AsyncLocalStorage();
 const pool = {
   query: (...args) => (syncTransaction.getStore() || databasePool).query(...args),
@@ -9,7 +10,7 @@ const pool = {
 import { PRODUCT_RANKING_SQL, CUSTOMER_RANKING_SQL, TANGGAL_ACUAN } from "../utils/ranking.sql.js";
 
 const router = Router();
-const statuses = ["draft", "ready", "delivered"];
+const statuses = ["draft", "ready", "delivered", "cancelled"];
 const paymentMethods = ["cash", "transfer", "qris"];
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const dateFormat = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Makassar" });
@@ -142,6 +143,7 @@ async function snapshot(client) {
       customer: sale.customer_snapshot ?? legacyCustomer, total: Number(sale.total_amount),
       status: sale.fulfillment_status, pending: sale.sync_status !== "processed",
       paymentMethod: sale.payment_method, paymentStatus: sale.payment_status, paidAt: sale.paid_at, notes: sale.notes,
+      paidAmount: sale.paid_amount == null ? null : Number(sale.paid_amount), reversals: sale.reversals,
       quantities: sale.lines.reduce((quantities, line) => {
         quantities[line.key] = Number(((quantities[line.key] ?? 0) + line.quantity).toFixed(3));
         return quantities;
@@ -193,6 +195,7 @@ router.post('/offline-sync', async (req, res) => {
     ['PUT', /^\/(customers|products)\/[1-9]\d*$/],
     ['PUT', /^\/profile$/], ['PUT', /^\/receipts\/[^/]+\/draft$/],
     ['PATCH', /^\/receipts\/[^/]+\/(status|payment)$/],
+    ['POST', /^\/receipts\/[^/]+\/reversals$/], ['PATCH', /^\/receipts\/[^/]+\/refund$/],
     ['DELETE', /^\/(products|income)\/[1-9]\d*$/],
   ].some(([verb, pattern]) => method === verb && typeof path === 'string' && pattern.test(path))) fail('Perubahan offline tidak valid.');
   const request = { path, method, body: body ?? null };
@@ -387,7 +390,7 @@ router.patch("/receipts/:number/status", async (req, res) => {
     const { rows: [sale] } = await client.query("SELECT id, fulfillment_status FROM transactions WHERE invoice_number=$1 FOR UPDATE", [req.params.number]);
     if (!sale) fail("Nota tidak ditemukan.", 404);
     if (sale.fulfillment_status === status) return;
-    if (sale.fulfillment_status === "delivered") fail("Nota sudah diantar.", 409);
+    if (['delivered','cancelled'].includes(sale.fulfillment_status)) fail("Status nota tidak dapat diubah lagi.", 409);
     if (sale.fulfillment_status === "draft") {
       const { rows: lines } = await client.query("SELECT product_id AS key, SUM(quantity)::float8 AS quantity FROM transaction_items WHERE transaction_id=$1 GROUP BY product_id ORDER BY product_id", [sale.id]);
       if (!lines.length) fail("Nota tidak memiliki barang.", 409);
@@ -405,7 +408,7 @@ router.patch("/receipts/:number/payment", async (req, res) => {
   if (!paymentMethods.includes(paymentMethod)) fail("Metode pembayaran tidak valid.");
   const payment = await atomic(async (client) => {
     const { rows: [sale] } = await client.query(`
-      SELECT id, invoice_number, fulfillment_status, payment_status, payment_method, paid_at
+      SELECT id, invoice_number, fulfillment_status, payment_status, payment_method, paid_at, total_amount, reversals, paid_amount
       FROM transactions
       WHERE invoice_number=$1
       FOR UPDATE
@@ -418,25 +421,36 @@ router.patch("/receipts/:number/payment", async (req, res) => {
         paymentMethod: sale.payment_method,
         paymentStatus: sale.payment_status,
         paidAt: sale.paid_at,
+        paidAmount: Number(sale.paid_amount ?? sale.total_amount),
       };
     }
     if (sale.payment_status === "partial") fail("Pembayaran partial tidak dapat diselesaikan otomatis.", 409);
     if (sale.payment_status !== "unpaid") fail("Status pembayaran nota tidak dapat diubah.", 409);
     if (sale.fulfillment_status !== "delivered") fail("Pembayaran hanya dapat dicatat setelah nota diantar.", 409);
+    const paidAmount = Math.round((Number(sale.total_amount) - sale.reversals.reduce((sum, entry) => sum + entry.value, 0)) * 100) / 100;
+    if (paidAmount <= 0) fail('Tidak ada sisa tagihan setelah retur.', 409);
     const { rows: [updated] } = await client.query(`
       UPDATE transactions
-      SET payment_method=$2, payment_status='paid', paid_at=NOW()
+      SET payment_method=$2, payment_status='paid', paid_at=NOW(), paid_amount=$3
       WHERE id=$1
-      RETURNING invoice_number, payment_method, payment_status, paid_at
-    `, [sale.id, paymentMethod]);
+      RETURNING invoice_number, payment_method, payment_status, paid_at, paid_amount
+    `, [sale.id, paymentMethod, paidAmount]);
     return {
       number: updated.invoice_number,
       paymentMethod: updated.payment_method,
       paymentStatus: updated.payment_status,
       paidAt: updated.paid_at,
+      paidAmount: Number(updated.paid_amount),
     };
   });
   reply(res, payment);
+});
+
+router.post('/receipts/:number/reversals', async (req, res) => {
+  reply(res, await atomic(client => reverseReceipt(client, req.params.number, req.body)));
+});
+router.patch('/receipts/:number/refund', async (req, res) => {
+  reply(res, await atomic(client => recordRefund(client, req.params.number, req.body)));
 });
 
 function incomeInput(body) {
@@ -467,14 +481,14 @@ router.post("/backup", async (_req, res) => {
     await client.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
     const result = await snapshot(client);
     const { rows: [row] } = await client.query("INSERT INTO dashboard_settings VALUES ('lastBackup', NOW()) ON CONFLICT (name) DO UPDATE SET value=excluded.value RETURNING value");
-    return { ...result, version: 2, createdAt: row.value, lastBackup: row.value };
+    return { ...result, version: 3, createdAt: row.value, lastBackup: row.value };
   });
   reply(res, data);
 });
 
 router.post("/restore", async (req, res) => {
   const { version, items, customers, receipts, productUnits = [], incomeEntries = [] } = req.body;
-  if (version !== 2 || ![items, customers, receipts, productUnits, incomeEntries].every(Array.isArray) || incomeEntries.length > 50000 ||
+  if (![2,3].includes(version) || ![items, customers, receipts, productUnits, incomeEntries].every(Array.isArray) || incomeEntries.length > 50000 ||
       items.length > 10000 || customers.length > 10000 || receipts.length > 25000 ||
       productUnits.length > 10000) fail("File backup tidak valid.");
   const paymentStates = receipts.map(restorePaymentState);
@@ -534,6 +548,12 @@ router.post("/restore", async (req, res) => {
       }
       const { rows: [saved] } = await client.query("SELECT total_amount FROM transactions WHERE id=$1", [sale.id]);
       if (Number(saved.total_amount) !== receipt.total) fail("Total nota backup tidak cocok dengan rincian.");
+      const paidAmount = paymentStatus === 'paid' ? decimal(receipt.paidAmount ?? receipt.total, 2, receipt.total) : null;
+      const reversals = validateReversals(receipt.reversals ?? [], receipt.lines, paidAmount ?? 0);
+      if (receipt.status === 'cancelled' && (reversals.length !== 1 || reversals[0].type !== 'cancel' || reversals[0].value !== receipt.total)) fail('Riwayat pembatalan tidak cocok.');
+      if (receipt.status !== 'cancelled' && reversals.some(entry => entry.type === 'cancel')) fail('Status pembatalan tidak cocok.');
+      await client.query('UPDATE transactions SET reversals=$2, paid_amount=$3 WHERE id=$1', [sale.id,
+        JSON.stringify(reversals.map(entry => ({...entry, lines: entry.lines.map(line => ({...line, key: productIds.get(line.key)}))}))), paidAmount]);
       await client.query(`
         INSERT INTO sync_records (client_transaction_id, device_id, server_transaction_id, status, processed_at)
         VALUES ($1,'backup',$2,'processed',NOW())

@@ -1,5 +1,6 @@
 import RecoveryEmail from './RecoveryEmail.jsx'
 import ReceiptPayment from './ReceiptPayment.jsx'
+import ReceiptReturns, { remainingBill } from './ReceiptReturns.jsx'
 import BluetoothPrint from './BluetoothPrint.jsx'
 import { createReceiptPdf } from './receiptPdf.js'
 import { Capacitor, registerPlugin } from '@capacitor/core'
@@ -7,19 +8,19 @@ import { Fragment, useEffect, useEffectEvent, useLayoutEffect, useRef, useState 
 import { createPortal } from 'react-dom'
 import './ReceiptPage.css'
 import { Pagination, usePagination } from './Pagination.jsx'
-import { ProfileAvatar, ProfileDialog, readDashboardProfile, saveDashboardProfile } from './DashboardProfile.jsx'
+import { ProfileAvatar, ProfileDialog, readDashboardProfile } from './DashboardProfile.jsx'
 import {
   apiRequest,
   dashboardRequest as remoteDashboardRequest,
-  readReceiptQueue,
   removeReceiptQueueEntry,
-  saveReceiptQueue,
   syncQueuedReceipts,
   upsertReceiptQueueEntry,
 } from './dashboardApi.js'
-import { availableCatalog, readOfflineCatalog, saveOfflineCatalog } from './offlineCatalog.js'
+import { availableCatalog, readOfflineCatalog } from './offlineCatalog.js'
 import { offlineAuth } from './offlineAuth.js'
 import { createLocalWorkspace } from './localWorkspace.js'
+import { openWorkspaceDatabase } from './workspaceDatabase.js'
+import ConflictRepairDialog from './ConflictRepairDialog.jsx'
 
 const productIcons = [
   ['egg', 'Telur'], ['grain', 'Beras'], ['oil', 'Minyak'], ['candy', 'Gula'], ['bread', 'Tepung'],
@@ -30,6 +31,7 @@ const historyStatuses = {
   draft: 'Draft',
   ready: 'Siap',
   delivered: 'Diantar',
+  cancelled: 'Dibatalkan',
 }
 
 const itemUnitFilters = [
@@ -216,7 +218,7 @@ function ReceiptHistory({ receipts, openReceipt, exportReport, busy, exporting }
   )
   const visible = matchingTime.filter((receipt) => status === 'all' || receipt.status === status)
   const historyPage = usePagination(visible, 10, JSON.stringify([search, date, period, status]))
-  const total = visible.reduce((sum, receipt) => sum + receipt.total, 0)
+  const total = visible.reduce((sum, receipt) => sum + remainingBill(receipt), 0)
 
   function exportHistory(format) {
     return exportReport(format, {
@@ -224,7 +226,7 @@ function ReceiptHistory({ receipts, openReceipt, exportReport, busy, exporting }
       headers: ['Nomor', 'Pelanggan', 'Alamat', 'Tanggal', 'Waktu', 'Total (Rp)', 'Status', 'Sinkron'],
       amountColumn: 5, dateColumn: 3,
       rows: visible.map((receipt) => [receipt.number, receipt.customer.name, receipt.customer.address || receipt.customer.area,
-        receipt.date, receipt.time.replace('.', ':'), receipt.total, historyStatuses[receipt.status], syncLabel(receipt)]),
+        receipt.date, receipt.time.replace('.', ':'), remainingBill(receipt), historyStatuses[receipt.status], syncLabel(receipt)]),
     })
   }
 
@@ -262,7 +264,7 @@ function ReceiptHistory({ receipts, openReceipt, exportReport, busy, exporting }
                   <th scope="row"><button type="button" className="nota-history-open" aria-label={'Lihat nota ' + receipt.number + ' untuk ' + receipt.customer.name} onClick={(event) => { event.stopPropagation(); openReceipt(receipt.number) }}>{receipt.number}</button></th>
                   <td><strong>{receipt.customer.name}</strong><small>{receipt.customer.area || '—'}</small></td>
                   <td><time dateTime={receipt.date + 'T' + receipt.time.replace('.', ':')}>{dateLabel}, {receipt.time}</time></td>
-                  <td><strong>{money(receipt.total)}</strong></td>
+                  <td><strong>{money(remainingBill(receipt))}</strong>{receipt.reversals?.length > 0 && <small>Setelah pembatalan/retur</small>}</td>
                   <td><span className={'nota-history-status nota-history-' + receipt.status}>{historyStatuses[receipt.status]}</span></td>
                   <td><span className={'nota-history-sync' + (synced ? '' : ' nota-history-pending')} role="img" aria-label={syncLabel(receipt)}><Icon name={synced ? 'syncOk' : 'syncPending'} /></span></td>
                 </tr>
@@ -424,12 +426,31 @@ function Sidebar({ view, setView, pendingCount, profile, editProfile, signOut })
   )
 }
 
-export default function ReceiptPage({ initialView = 'new', account, setAccount, signOut, offlineUntil, offlineUnavailable }) {
-  const queueOwner = account.id
+export default function ReceiptPage(props) {
+  const scope = (import.meta.env.VITE_ANDROID_API_ORIGIN || location.origin) + ':' + props.account.id
+  const [storage, setStorage] = useState(null)
+  const [error, setError] = useState('')
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    let active = true, opened
+    openWorkspaceDatabase(scope, props.account.id).then(database => {
+      opened = database
+      if (active) { setStorage({ scope, database }); setError('') } else database.close()
+    }).catch(error => { if (active) setError(error.message) })
+    return () => { active = false; opened?.close() }
+  }, [scope, props.account.id, attempt])
+  if (storage?.scope !== scope) return <div className="login-checking" role="status">
+    <p>{error || 'Menyiapkan penyimpanan offline…'}</p>
+    {error && <><p>Data lama tidak dihapus. Jangan hapus data aplikasi.</p><button onClick={() => { setError(''); setAttempt(value => value + 1) }}>Coba lagi</button></>}
+  </div>
+  return <ReceiptWorkspace key={scope} {...props} storage={storage.database} />
+}
+
+function ReceiptWorkspace({ initialView = 'new', account, setAccount, signOut, offlineUntil, offlineUnavailable, storage }) {
   const workspaceScope = (import.meta.env.VITE_ANDROID_API_ORIGIN || location.origin) + ':' + account.id
   const offlineState = useRef(offlineUntil)
   useLayoutEffect(() => { offlineState.current = offlineUntil }, [offlineUntil])
-  const [workspace] = useState(() => createLocalWorkspace(localStorage,
+  const [workspace] = useState(() => createLocalWorkspace(storage,
     workspaceScope,
     remoteDashboardRequest, () => !offlineState.current && navigator.onLine))
   const dashboardRequest = workspace.request
@@ -448,7 +469,8 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
   const [quantities, setQuantities] = useState({})
   const [savedReceipts, setReceipts] = useState([])
   const [incomeEntries, setIncomeEntries] = useState([])
-  const [queue, setQueue] = useState(() => readReceiptQueue(localStorage, queueOwner))
+  const [queue, setQueue] = useState(() => storage.readQueue())
+  const [repairing, setRepairing] = useState(null)
   const queueRef = useRef(queue)
   const [receiptNumber, setReceiptNumber] = useState(null)
   const [editingDraft, setEditingDraft] = useState(null)
@@ -461,7 +483,6 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
   const [loadError, setLoadError] = useState('')
   const [isOnline, setIsOnline] = useState(() => navigator.onLine)
   const [catalogAt, setCatalogAt] = useState(null)
-  const [cacheError, setCacheError] = useState(false)
   const catalogLoaded = useRef(false)
   const [notification, setNotification] = useState(null)
   const [confirmation, setConfirmation] = useState(null)
@@ -506,16 +527,25 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
     navigate()
   }
 
+  async function confirmSignOut() {
+    if (busy || confirmation) return
+    const message = 'Apakah Anda yakin ingin keluar?' + (hasOpenReceipt
+      ? ' Perubahan nota yang belum disimpan akan dibatalkan.' : '')
+    if (await askConfirmation('Keluar dari aplikasi?', message,
+      { cancelLabel: 'Batal', acceptLabel: 'Keluar' })) {
+      await signOut()
+    }
+  }
+
   async function saveProfile(values) {
     await dashboardRequest('/profile', 'PUT', values)
-    saveDashboardProfile(values, workspaceScope)
     setProfile(values)
     void refresh()
     notify('success', 'Pengaturan profil disimpan.')
   }
 
-  function updateQueue(entries) {
-    saveReceiptQueue(entries, localStorage, queueOwner)
+  async function updateQueue(entries) {
+    await storage.writeQueue(entries)
     queueRef.current = entries
     setQueue(entries)
   }
@@ -537,7 +567,7 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
   }
 
   async function applySnapshot(data) {
-    if (data.profile) { saveDashboardProfile(data.profile, workspaceScope); setProfile(data.profile) }
+    if (data.profile) setProfile(data.profile)
     setCustomer(current => current ? workspace.resolve(current) : current)
     setQuantities(current => Object.fromEntries(Object.entries(current).map(([key, value]) => [workspace.resolve(key), value])))
     const capturedAt = data.capturedAt || new Date().toISOString()
@@ -553,13 +583,7 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
     setLoadError(workspace.connectionError())
     const sentIds = new Set(data.receipts.map((receipt) => receipt.clientId))
     const remaining = workspace.resolve(queueRef.current.filter(({ payload }) => !sentIds.has(payload.clientId)))
-    if (JSON.stringify(remaining) !== JSON.stringify(queueRef.current)) updateQueue(remaining)
-    try {
-      await saveOfflineCatalog({ ...data, capturedAt }, workspaceScope)
-      setCacheError(false)
-    } catch {
-      setCacheError(true)
-    }
+    if (JSON.stringify(remaining) !== JSON.stringify(queueRef.current)) await updateQueue(remaining)
   }
 
   function loadSnapshot(signal) {
@@ -810,7 +834,7 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
         if (editingDraft.local) {
           const entry = queueRef.current.find(x => x.receipt.number === editingDraft.number)
           if (!entry || !entry.receipt.unsent) throw new Error('Nota sudah dikirim. Muat ulang sebelum mengedit.')
-          updateQueue(upsertReceiptQueueEntry(queueRef.current, {
+          await updateQueue(upsertReceiptQueueEntry(queueRef.current, {
             payload: { ...entry.payload, status: saveAs, items },
             receipt: { ...entry.receipt, status: saveAs, lines, quantities, total, failed: false, unsent: true },
           }))
@@ -856,7 +880,7 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
       }
       const unsent = Boolean(offlineUntil || !navigator.onLine)
       const entry = { payload, receipt: { ...receipt, unsent } }
-      updateQueue(upsertReceiptQueueEntry(queueRef.current, entry))
+      await updateQueue(upsertReceiptQueueEntry(queueRef.current, entry))
       if (unsent) {
         setLoadError('Server tidak dapat dijangkau.')
         openView(saveAs === 'ready' ? 'history' : 'new')
@@ -877,11 +901,11 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
                 receipt: { ...receipt, failed: true, syncError: error.message },
               })
             : removeReceiptQueueEntry(queueRef.current, clientId)
-          updateQueue(nextQueue)
+          await updateQueue(nextQueue)
           await refresh()
           throw error
         }
-        if (error.unsent) updateQueue(upsertReceiptQueueEntry(queueRef.current, { payload, receipt: { ...receipt, unsent: true } }))
+        if (error.unsent) await updateQueue(upsertReceiptQueueEntry(queueRef.current, { payload, receipt: { ...receipt, unsent: true } }))
         setLoadError(error.message)
         openView(saveAs === 'ready' ? 'history' : 'new')
         if (saveAs === 'ready') setReceiptNumber(receipt.number)
@@ -917,6 +941,17 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
       setReceipts(current => current.map(entry => entry.number === payment.number ? { ...entry, ...payment } : entry))
       notify('success', 'Pembayaran tercatat.', payment.number)
     }, 'Pembayaran belum terkonfirmasi.', 'payment')
+  }
+
+  async function receiptAdjustment(receipt, action, body) {
+    if (action === 'refund' && !await askConfirmation('Konfirmasi pengembalian uang',
+      'Apakah uang benar-benar sudah dikembalikan kepada pelanggan? Aplikasi hanya mencatat dan tidak memindahkan uang.',
+      { cancelLabel: 'Belum', acceptLabel: 'Sudah dikembalikan' })) return false
+    return mutate(async () => {
+      await dashboardRequest('/receipts/' + encodeURIComponent(receipt.number) + '/' + action, action === 'refund' ? 'PATCH' : 'POST', body)
+      await refresh()
+      notify('success', 'Permintaan tersimpan.', workspace.pending().length ? 'Menunggu konfirmasi server. Periksa antrean sinkronisasi.' : 'Data nota dan stok sudah diperbarui.')
+    }, 'Pembatalan/retur gagal disimpan.')
   }
 
   async function exportBackup() {
@@ -966,12 +1001,12 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
 
   async function discardReceipt(number) {
     if (!await askConfirmation('Hapus nota dari antrean?', 'Hapus nota ' + number + ' dari antrean perangkat ini?')) return
-    return mutate(() => {
+    return mutate(async () => {
       const entry = queueRef.current.find(({ receipt }) => receipt.number === number)
       if (!entry || !(entry.receipt.failed || entry.receipt.unsent)) {
         throw new Error('Status nota sudah berubah. Periksa kembali antrean.')
       }
-      updateQueue(removeReceiptQueueEntry(queueRef.current, entry.payload.clientId))
+      await updateQueue(removeReceiptQueueEntry(queueRef.current, entry.payload.clientId))
       notify('success', 'Nota dihapus dari antrean.', number)
     }, 'Nota gagal dihapus dari antrean.')
   }
@@ -1032,8 +1067,14 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
       }} />}
       {notification && <OperationToast notification={notification} dismiss={setNotification} />}
       <Sidebar view={view} setView={(nextView) => leaveReceipt(() => openView(nextView))}
-        pendingCount={pendingCount} profile={profile} editProfile={() => setEditingProfile(true)} signOut={() => leaveReceipt(signOut)} />
+        pendingCount={pendingCount} profile={profile} editProfile={() => setEditingProfile(true)} signOut={confirmSignOut} />
       {editingProfile && <ProfileDialog profile={profile} save={saveProfile} close={() => setEditingProfile(false)} />}
+      {repairing && <ConflictRepairDialog context={repairing} busy={busy} close={() => setRepairing(null)} save={body => mutate(async () => {
+        await workspace.repair(repairing.op.operationId, body)
+        setRepairing(null)
+        await refresh()
+        notify('success', 'Perbaikan tersimpan di perangkat.', workspace.pending().length ? 'Periksa antrean untuk hasil sinkronisasi.' : 'Sinkronisasi selesai.')
+      }, 'Perbaikan gagal disimpan.')} />}
       <div className="nota-workspace">
         <header className="nota-topbar">
           <div className="nota-store-heading"><strong>{profile.storeName}</strong><div className="nota-date">{longHistoryDate.format(new Date())}</div></div>
@@ -1046,14 +1087,18 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
           {workspace.pending().length > 0 && <div className="nota-message" role="status">
             <p>{workspace.pending().length} perubahan tersimpan di perangkat, belum dikonfirmasi server.</p>
             <button disabled={busy} onClick={syncReceipts}>Sinkronkan perubahan</button>
-            {workspace.pending()[0]?.error && <><p>{workspace.pending()[0].error}</p><button disabled={busy} onClick={async () => {
+            {workspace.pending()[0]?.error && <><p>{workspace.pending()[0].error}</p>
+              <button disabled={busy} onClick={() => mutate(async () => {
+                setRepairing(await workspace.inspect(workspace.pending()[0].operationId))
+              }, 'Data server belum bisa diperiksa. Sambungkan internet dan coba lagi.')}>Perbaiki dan coba lagi</button>
+              <button disabled={busy} onClick={async () => {
               const pending = workspace.pending()[0]
               if (await askConfirmation('Batalkan perubahan gagal?', 'Perubahan ini beserta perubahan lokal yang bergantung padanya akan dibatalkan. Data server tetap dipertahankan.')) {
                 await mutate(async () => {
                   if (pending.localId && queueRef.current.some(entry => JSON.stringify(entry.payload).includes(pending.localId))) {
                     throw new Error('Masih ada nota yang memakai data ini. Batalkan nota tersebut di menu Sinkron terlebih dahulu.')
                   }
-                  workspace.discard(pending.operationId); await refresh()
+                  await workspace.discard(pending.operationId); await refresh()
                 }, 'Perubahan belum bisa dibatalkan.')
               }
             }}>Batalkan perubahan gagal</button></>}
@@ -1066,10 +1111,10 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
               <p>{catalogAt ? 'Stok dan harga terakhir diterima ' + formatBackupDate(new Date(catalogAt)) + '. Nota baru masuk antrean.'
                 : 'Katalog belum tersimpan. Sambungkan ke server untuk memuat produk dan pelanggan.'}</p>
               {offlineUntil && <p>Akses offline sampai {formatBackupDate(new Date(offlineUntil))}. Akun akan diperiksa sebelum sinkronisasi.</p>}
+              {loadError && <p>{loadError}</p>}
               {loadError && !offlineUntil && <button className="nota-text-button" onClick={() => refreshAndSync()}>Coba sambungkan lagi</button>}
             </div>
           </div>}
-          {cacheError && isOnline && !loadError && <p className="nota-message nota-backup-error" role="alert">Katalog belum bisa disimpan untuk penggunaan offline di browser ini.</p>}
           {view === 'new' && <div className="nota-heading">
             <div>
               <h1>Buat nota</h1>
@@ -1083,6 +1128,8 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
               </ol>
             )}
           </div>}
+          {view === 'new' && editingDraft && !editingDraft.local && <button className="nota-text-button" disabled={busy}
+            onClick={() => leaveReceipt(() => { const number = editingDraft.number; openView('history'); setReceiptNumber(number) })}>Lihat nota tersimpan / pembatalan</button>}
 
           {notice && <p className="nota-message" role="status">{notice}</p>}
           {view === 'new' && draftStockNotice &&
@@ -1172,7 +1219,7 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
                   <label><input type="radio" name="nota-status" value="draft" checked={saveAs === 'draft'} onChange={() => setSaveAs('draft')} /><span><strong>Draft</strong><small>Belum final. Stok belum berkurang.</small></span></label>
                 </fieldset>
                 <Total total={total} />
-                <button className="nota-primary nota-wide-button" disabled={busy || !selectedItems.length || editingDraft?.local}>{busy ? 'Menyimpan…' : 'Simpan nota'}</button>
+                <button className="nota-primary nota-wide-button" disabled={busy || !selectedItems.length}>{busy ? 'Menyimpan…' : 'Simpan nota'}</button>
               </form>
             </div>
           )}
@@ -1181,7 +1228,7 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
             <div hidden={Boolean(activeReceipt)}><ReceiptHistory receipts={receipts} openReceipt={openHistoryReceipt}
               exportReport={exportReport} busy={busy} exporting={activeOperation === 'report'} /></div>
             {activeReceipt && <ReceiptDetail key={activeReceipt.number} receipt={activeReceipt} items={items} profile={profile}
-              back={() => { setReceiptNumber(null); window.scrollTo(0, 0) }} updateStatus={updateReceiptStatus} busy={busy} notify={notify}
+              back={() => { setReceiptNumber(null); window.scrollTo(0, 0) }} updateStatus={updateReceiptStatus} busy={busy} notify={notify} adjustment={receiptAdjustment}
               recordPayment={recordPayment} offline={Boolean(offlineUntil || !isOnline || loadError)} />}
           </>}
           {view === 'customers' && <CustomersView customers={directory} receipts={receipts} items={items}
@@ -1201,7 +1248,7 @@ export default function ReceiptPage({ initialView = 'new', account, setAccount, 
             exportBackup={exportBackup} restore={restoreBackup} busy={busy} exporting={activeOperation === 'backup'} notify={notify} />}
           {view === 'sync' && <SyncView receipts={receipts} lastSync={lastSync} sync={syncReceipts} discard={discardReceipt} review={reviewQueuedReceipt}
             busy={busy} syncing={activeOperation === 'sync'} />}
-          {view === 'account' && <AccountView account={account} setAccount={setAccount} signOut={signOut} profile={profile}
+          {view === 'account' && <AccountView account={account} setAccount={setAccount} signOut={confirmSignOut} profile={profile}
             editProfile={() => setEditingProfile(true)} notify={notify} />}
         </main>
       </div>
@@ -1290,7 +1337,7 @@ function BackupView({ items, customers, receipts, lastBackup, exportBackup, rest
     let data
     try {
       data = JSON.parse(await file.text())
-      if (data?.version !== 2) throw new Error()
+      if (![2,3].includes(data?.version)) throw new Error()
     } catch {
       notify('error', 'File backup tidak valid.', 'Pilih file JSON dari backup akun toko.')
       return
@@ -1479,8 +1526,12 @@ function FinanceView({ receipts, entries, add, remove, busy, offline, exportRepo
   const records = [
     ...receipts.filter((receipt) => receipt.paymentStatus === 'paid' && receipt.paidAt).map((receipt) => ({
       key: 'nota-' + receipt.number, date: makassarDay.format(new Date(receipt.paidAt)),
-      title: 'Penjualan nota ' + receipt.number, detail: receipt.customer.name, category: 'Penjualan', amount: receipt.total,
+      title: 'Penjualan nota ' + receipt.number, detail: receipt.customer.name, category: 'Penjualan', amount: receipt.paidAmount ?? receipt.total,
     })),
+    ...receipts.flatMap(receipt => (receipt.reversals || []).filter(entry => entry.refunded && entry.refundedAt).map(entry => ({
+      key: 'refund-' + entry.id, date: makassarDay.format(new Date(entry.refundedAt)),
+      title: 'Pengembalian uang ' + receipt.number, detail: entry.reason, category: 'Retur', amount: -entry.refundDue,
+    }))),
     ...entries.map((entry) => ({
       key: 'manual-' + entry.id, entry, date: entry.date,
       title: entry.description, detail: 'Dicatat manual', category: entry.category, amount: entry.amount,
@@ -1510,7 +1561,7 @@ function FinanceView({ receipts, entries, add, remove, busy, offline, exportRepo
       title: 'Catatan pemasukan', filename: 'catatan-keuangan-' + prefix, scope: periodLabel,
       headers: ['Tanggal', 'Keterangan', 'Pelanggan / catatan', 'Kategori', 'Jenis', 'Nominal (Rp)'],
       amountColumn: 5, dateColumn: 0,
-      rows: visible.map((record) => [record.date, record.title, record.detail, record.category, 'Masuk', record.amount]),
+      rows: visible.map((record) => [record.date, record.title, record.detail, record.category, record.amount < 0 ? 'Keluar' : 'Masuk', record.amount]),
     })
   }
 
@@ -1527,7 +1578,7 @@ function FinanceView({ receipts, entries, add, remove, busy, offline, exportRepo
       {adding && <IncomeDialog save={add} close={() => setAdding(false)} busy={busy} />}
 
       <section className="nota-finance-summary" aria-label={'Ringkasan ' + periodLabel}>
-        <div className="nota-finance-card nota-finance-total"><span>Total pemasukan</span><strong>{money(total)}</strong><small>{periodLabel}</small></div>
+        <div className="nota-finance-card nota-finance-total"><span>Pemasukan bersih setelah refund</span><strong>{money(total)}</strong><small>{periodLabel}</small></div>
         <div className="nota-finance-card"><span>Transaksi pemasukan</span><strong>{visible.length} transaksi</strong><small>Tercatat pada periode ini</small></div>
         <div className="nota-finance-card"><span>Rata-rata per transaksi</span><strong>{money(average)}</strong><small>Total pemasukan ÷ {visible.length} transaksi</small></div>
       </section>
@@ -1562,8 +1613,8 @@ function FinanceView({ receipts, entries, add, remove, busy, offline, exportRepo
                 <td><time dateTime={record.date}>{financeDateLabel(record.date)}</time></td>
                 <th scope="row"><strong>{record.title}</strong><small>{record.detail}</small></th>
                 <td>{record.category}</td>
-                <td><span className="nota-finance-in">Masuk</span></td>
-                <td className="nota-finance-amount">+{money(record.amount)}</td>
+                <td><span className="nota-finance-in">{record.amount < 0 ? 'Keluar' : 'Masuk'}</span></td>
+                <td className="nota-finance-amount">{record.amount >= 0 ? '+' : ''}{money(record.amount)}</td>
                 <td>{record.entry && <button type="button" className="nota-finance-remove" disabled={busy}
                   aria-label={'Hapus pemasukan ' + record.title} onClick={() => remove(record.entry)}><Icon name="trash" /></button>}</td>
               </tr>
@@ -2030,7 +2081,7 @@ function CustomersView({ customers, receipts, items, add, repeat, save, busy }) 
             </div>
             {active.owner && <p>{active.owner}</p>}
             <div className="nota-customer-contact nota-muted">{active.phone && <span>☎ {active.phone}</span>}{(active.address || active.area) && <span><Icon name="shop" />{active.address || active.area}</span>}</div>
-            <dl><div><dt>Jumlah nota</dt><dd>{orders.length}</dd></div><div><dt>Total belanja</dt><dd>{money(orders.reduce((total, receipt) => total + receipt.total, 0))}</dd></div></dl>
+            <dl><div><dt>Jumlah nota</dt><dd>{orders.length}</dd></div><div><dt>Total belanja</dt><dd>{money(orders.reduce((total, receipt) => total + remainingBill(receipt), 0))}</dd></div></dl>
             <button className="nota-primary nota-export" disabled={!latest} onClick={() => repeat(active, latest)}><Icon name="history" /> Ulang pesanan terakhir</button>
           </section>
           <h2 id="nota-customer-orders-list">Riwayat pesanan</h2>
@@ -2081,11 +2132,17 @@ function receiptText(receipt, lines, { storeName, storeAddress }) {
         : pair('  ' + quantity + ' ' + unit + ' x ' + thousands.format(price), thousands.format(savedSubtotal ?? subtotal({ price, quantity }))),
     ]),
     ...(lines.length ? [divider, lines.length + ' jenis barang'] : ['Rincian barang tidak tersedia', divider]),
-    pair('TOTAL', money(receipt.total)), rule,
+    pair('TOTAL AWAL', money(receipt.total)),
+    ...(receipt.reversals?.length ? [
+      'Status: ' + historyStatuses[receipt.status],
+      ...receipt.reversals.map(entry => pair(entry.type === 'cancel' ? 'DIBATALKAN' : 'RETUR', money(entry.value))),
+      pair('NILAI AKHIR', money(remainingBill(receipt))),
+      pair('REFUND TERTUNDA', money(receipt.reversals.filter(entry => !entry.refunded).reduce((sum,entry) => sum + entry.refundDue,0))),
+    ] : []), rule,
   ].join('\n')
 }
 
-function ReceiptDetail({ receipt, items, profile, back, updateStatus, busy, notify, recordPayment, offline }) {
+function ReceiptDetail({ receipt, items, profile, back, updateStatus, busy, notify, recordPayment, offline, adjustment }) {
   const [sharing, setSharing] = useState(false)
   const sharingRef = useRef(false)
   const lines = receipt.lines ?? items.flatMap((item) => {
@@ -2190,7 +2247,7 @@ function ReceiptDetail({ receipt, items, profile, back, updateStatus, busy, noti
             <h2>Status</h2>
             <p><strong className="nota-sync-badge nota-sync-success"><Icon name="truck" /> Barang sudah diantar</strong></p>
           </section>}
-          {!receipt.local && receipt.status !== 'delivered' && <section className="nota-detail-status">
+          {!receipt.local && ['draft','ready'].includes(receipt.status) && <section className="nota-detail-status">
             <h2>Ubah status</h2>
             <div>
               {draft && <button className="nota-export" disabled={busy} onClick={() => updateStatus(receipt, 'ready')}>Tandai siap</button>}
@@ -2198,6 +2255,7 @@ function ReceiptDetail({ receipt, items, profile, back, updateStatus, busy, noti
             </div>
           </section>}
           <ReceiptPayment receipt={receipt} record={recordPayment} busy={busy} offline={offline} />
+          <ReceiptReturns receipt={receipt} busy={busy} save={body => adjustment(receipt, 'reversals', body)} refund={entry => adjustment(receipt, 'refund', { reversalId: entry.id })} />
         </div>
         <button className="nota-text-button" onClick={back}><Icon name="back" /> Kembali ke riwayat</button>
       </div>

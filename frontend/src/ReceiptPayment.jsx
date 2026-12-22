@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { remainingBill } from './ReceiptReturns.jsx'
 
 const methods = { cash: 'Tunai', transfer: 'Transfer Bank', qris: 'QRIS' }
 const labels = { unpaid: 'Belum Lunas', paid: 'Lunas', partial: 'Pembayaran sebagian (data lama)' }
@@ -12,6 +13,7 @@ export default function ReceiptPayment({ receipt, record, busy, offline }) {
   const [method, setMethod] = useState('cash')
   const [error, setError] = useState('')
   const eligible = receipt.status === 'delivered' && receipt.paymentStatus === 'unpaid'
+    && remainingBill(receipt) > 0
     && !receipt.local && !receipt.pending && !receipt.failed
   const paidDate = receipt.paidAt ? new Date(receipt.paidAt) : null
 
@@ -33,13 +35,13 @@ export default function ReceiptPayment({ receipt, record, busy, offline }) {
   return <section className="nota-detail-status" aria-label="Pembayaran nota">
     <h2>Pembayaran</h2>
     <p><strong className={'nota-sync-badge nota-sync-' + (receipt.paymentStatus === 'paid' ? 'success' : 'pending')}>
-      {labels[receipt.paymentStatus] ?? 'Status pembayaran belum tersedia'}
+      {receipt.status === 'cancelled' ? 'Tidak ditagih (dibatalkan)' : receipt.paymentStatus === 'unpaid' && remainingBill(receipt) === 0 ? 'Tidak ada tagihan setelah retur' : labels[receipt.paymentStatus] ?? 'Status pembayaran belum tersedia'}
     </strong></p>
     {receipt.paymentStatus === 'paid' && <p>
       {methods[receipt.paymentMethod] ?? 'Metode tidak tersedia'} · {paidDate && Number.isFinite(paidDate.getTime())
         ? timestamp.format(paidDate) + ' WITA' : 'Waktu pembayaran tidak tersedia pada data lama'}
     </p>}
-    {receipt.paymentStatus === 'unpaid' && <button className="nota-primary" disabled={!eligible || busy} onClick={() => { setError(''); dialog.current.showModal() }}>Catat Pembayaran</button>}
+    {receipt.paymentStatus === 'unpaid' && receipt.status !== 'cancelled' && remainingBill(receipt) > 0 && <button className="nota-primary" disabled={!eligible || busy} onClick={() => { setError(''); dialog.current.showModal() }}>Catat Pembayaran</button>}
     {eligible && offline && <p>Pembayaran disimpan lokal; tunggu sinkronisasi untuk konfirmasi server.</p>}
     <dialog ref={dialog} className="nota-customer-dialog" aria-labelledby="receipt-payment-title"
       onCancel={event => { if (submitting.current) event.preventDefault() }}>
@@ -47,7 +49,7 @@ export default function ReceiptPayment({ receipt, record, busy, offline }) {
         <header><h2 id="receipt-payment-title">Catat Pembayaran</h2></header>
         <div className="nota-customer-fields">
           <p>Nota <strong>{receipt.number}</strong><br />{receipt.customer.name}</p>
-          <p>Total tagihan: <strong>{rupiah.format(receipt.total)}</strong></p>
+          <p>Total tagihan setelah retur: <strong>{rupiah.format(remainingBill(receipt))}</strong></p>
           <p>Konfirmasikan hanya jika pembayaran sudah diterima secara tunai, transfer bank, atau QRIS. Aplikasi tidak memindahkan uang.</p>
           <label>Metode pembayaran<select value={method} disabled={saving} onChange={event => setMethod(event.target.value)}>
             {Object.entries(methods).map(([value, label]) => <option key={value} value={value}>{label}</option>)}

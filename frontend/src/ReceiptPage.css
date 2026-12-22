@@ -938,3 +938,4 @@
   .nota-more-sheet, .nota-more-sheet > button, .nota-more-backdrop { animation: none !important; }
   .nota-sidebar nav > .nota-more .nota-icon { transition: none; }
 }
+.nota-page .nota-history-cancelled { color: #a12e21; background: #fceceb; }

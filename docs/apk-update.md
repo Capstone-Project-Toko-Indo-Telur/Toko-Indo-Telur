@@ -1,6 +1,6 @@
 # Pembaruan APK dari aplikasi
 
-Rilis saat ini: **1.11 (versionCode 12)**, tag **`apk-v1.11`**. Memerlukan backend terbaru dan migration `018_offline_changes.sql` untuk antrean perubahan offline. Ikuti [panduan penyimpanan offline](offline-workspace.md) sebelum memasang atau menerbitkan APK ini.
+Build saat ini: **1.13 (versionCode 14)**, tag **`apk-v1.13`**. Menambahkan pembatalan nota, retur dan pencatatan refund, bersama penyimpanan IndexedDB/perbaikan konflik dari 1.12. Memerlukan backend terbaru dengan migration `019_receipt_reversals.sql`. Ikuti [panduan retur](receipt-returns.md) dan [panduan penyimpanan offline](offline-workspace.md). Build lokal tidak otomatis menerbitkan GitHub Release.
 
 Versi 1.9 (versionCode 10) memakai backend `https://toko-indo-telur-production-4d7958a0.up.railway.app` dan sumber pembaruan Organization `Capstone-Project-Toko-Indo-Telur/Toko-Indo-Telur`. Untuk berpindah dari APK 1.8 yang masih membaca repo lama, pasang APK 1.9 secara manual di atas instalasi lama, tanpa uninstall. Rilis hasil build ini menggunakan tag `apk-v1.9`. Pastikan variable `FRONTEND_URL` pada service Railway juga diubah ke domain baru; perubahan kode tidak mengubah Variables Railway secara otomatis.
 

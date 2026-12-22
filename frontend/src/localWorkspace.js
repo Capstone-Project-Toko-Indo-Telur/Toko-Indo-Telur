@@ -6,10 +6,11 @@ export function createLocalWorkspace(storage, scope, remote, online = () => true
   let running
   let connectionError = ''
   const load = () => {
+    if (storage.readWorkspace) return storage.readWorkspace()
     const raw = storage.getItem(key)
     return raw ? JSON.parse(raw) : { base: empty(), pending: [], ids: {} }
   }
-  const save = state => storage.setItem(key, JSON.stringify(state)) // failure must reach the UI
+  const save = state => storage.writeWorkspace ? storage.writeWorkspace(state) : storage.setItem(key, JSON.stringify(state)) // failure must reach the UI
   function resolve(value, ids) {
     if (typeof value === 'string') return ids[value] ?? value
     if (Array.isArray(value)) return value.map(v => resolve(v, ids))
@@ -32,7 +33,8 @@ export function createLocalWorkspace(storage, scope, remote, online = () => true
       return { [idField]: id }
     }
     const old = data[field].find(x => String(x[idField]) === id)
-    let value = { ...old, ...op.body, [idField]: id || op.localId, ...result }
+    const adjustment = kind === 'receipts' && /\/(reversals|refund)$/.test(op.path)
+    let value = { ...old, ...(adjustment ? {} : op.body), [idField]: id || op.localId, ...result }
     if (kind === 'customers' && !result) {
       value = { owner: '', phone: '', area: '', ...value }
       value.initial = value.name?.[0]?.toUpperCase()
@@ -47,7 +49,7 @@ export function createLocalWorkspace(storage, scope, remote, online = () => true
       }
       value.pending = !result
       if (op.path.endsWith('/payment')) value.paymentStatus = 'paid'
-      if (old.status === 'draft' && value.status !== 'draft') {
+      if (old.status === 'draft' && ['ready', 'delivered'].includes(value.status)) {
         for (const line of value.lines || []) {
           const product = data.items.find(p => String(p.key) === String(line.key))
           if (product) product.stock = Math.max(0, product.stock - line.quantity)
@@ -75,7 +77,7 @@ export function createLocalWorkspace(storage, scope, remote, online = () => true
         try { result = await remote('/offline-sync', 'POST', { operationId: op.operationId, path, method: op.method, body }, AbortSignal.timeout(15000)) }
         catch (error) {
           if (error.status && error.status !== 401 && error.status !== 403 && error.status < 500) {
-            const current = load(); current.pending[0].error = error.message; save(current)
+            const current = load(); current.pending[0].error = error.message; await save(current)
           }
           throw error
         }
@@ -83,7 +85,7 @@ export function createLocalWorkspace(storage, scope, remote, online = () => true
         if (current.pending[0]?.operationId !== op.operationId) throw new Error('Antrean berubah. Coba sinkron lagi.')
         if (op.localId && (result.key ?? result.id) != null) current.ids[op.localId] = String(result.key ?? result.id)
         apply(current.base, { ...op, path, body }, result)
-        current.pending.shift(); save(current)
+        current.pending.shift(); await save(current)
       }
     })().finally(() => { running = null })
     return running
@@ -92,8 +94,25 @@ export function createLocalWorkspace(storage, scope, remote, online = () => true
     view, sync,
     connectionError: () => connectionError,
     pending: () => load().pending,
+    async inspect(operationId) {
+      const state = load(), op = state.pending.find(entry => entry.operationId === operationId)
+      if (!op?.error) throw new Error('Perubahan ini tidak lagi berstatus gagal.')
+      const latest = await remote('', 'GET', undefined, AbortSignal.timeout(15000))
+      return { op: { ...clone(op), path: op.path.split('/').map(part => state.ids[part] || part).join('/'), body: resolve(op.body, state.ids) }, latest }
+    },
+    async repair(operationId, body) {
+      if (running) throw new Error('Tunggu sinkronisasi selesai.')
+      const state = load(), op = state.pending.find(entry => entry.operationId === operationId)
+      if (!op?.error) throw new Error('Perubahan ini tidak lagi berstatus gagal.')
+      // Only definitively rejected requests may be edited. Ambiguous network
+      // failures retain their original operation ID and payload for safe replay.
+      op.body = clone(body)
+      op.operationId = crypto.randomUUID()
+      delete op.error
+      await save(state)
+    },
     resolve: value => resolve(value, load().ids),
-    discard: operationId => {
+    discard: async operationId => {
       if (running) throw new Error('Sinkronisasi sedang berjalan.')
       const state = load(), removed = new Set()
       state.pending = state.pending.filter(op => {
@@ -101,7 +120,7 @@ export function createLocalWorkspace(storage, scope, remote, online = () => true
         if (op.localId) removed.add(op.localId)
         return false
       })
-      save(state)
+      await save(state)
     },
     async request(path = '', method = 'GET', body, signal) {
       const known = load().ids
@@ -112,12 +131,12 @@ export function createLocalWorkspace(storage, scope, remote, online = () => true
           try {
             await sync()
             const data = await remote('', 'GET', undefined, signal)
-            const state = load(); state.base = { ...data, capturedAt: new Date().toISOString() }; save(state)
+            const state = load(); state.base = { ...data, capturedAt: new Date().toISOString() }; await save(state)
             connectionError = ''
           } catch (error) {
             connectionError = error.message || 'Server belum dapat dijangkau.'
             if (error.status===401 || error.status===403) throw error
-            if (!storage.getItem(key)) throw error
+            if (!storage.readWorkspace && !storage.getItem(key)) throw error
           }
         }
         return view()
@@ -129,13 +148,13 @@ export function createLocalWorkspace(storage, scope, remote, online = () => true
         }
         if (load().pending.length) throw Object.assign(new Error('Selesaikan antrean perubahan sebelum melanjutkan.'), { offline: true, unsent: true })
         const result = await remote(path, method, resolve(body, load().ids), signal)
-        if (path.startsWith('/restore')) { const state = load(); state.base = result; save(state) }
+        if (path.startsWith('/restore')) { const state = load(); state.base = result; await save(state) }
         return result
       }
       const state = load()
       const op = { operationId: crypto.randomUUID(), path, method, body: clone(body ?? {}), localId: method === 'POST' ? 'local-' + crypto.randomUUID() : null }
       const result = apply(view(state), op) // validation before committing
-      state.pending.push(op); save(state)
+      state.pending.push(op); await save(state)
       return result
     },
   }

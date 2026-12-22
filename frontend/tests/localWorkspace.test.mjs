@@ -69,9 +69,47 @@ test('discard removes dependent local edits and a blocked receipt is explicitly 
   await app.request('/customers/'+customer.id,'PUT',{name:'Renamed'})
   online = true
   await assert.rejects(app.request('/receipts','POST',{customerId:customer.id}), error=>error.unsent===true)
-  app.discard(app.pending()[0].operationId)
+  await app.discard(app.pending()[0].operationId)
   assert.equal(app.pending().length,0)
   assert.equal(app.view().customers.length,0)
+})
+
+test('repair uses a new operation ID only after rejection and retains dependent changes', async () => {
+  let online = false, reject = true
+  const calls = []
+  const app = createLocalWorkspace(storage(), 'user', async (path, method, op) => {
+    if (!path) return {...empty, items:[{key:'12',stock:4}]}
+    calls.push(op)
+    if (reject) throw {status:409, message:'Stok berubah'}
+    return {key:'12',...op.body}
+  }, () => online)
+  await app.request('/products','POST',{name:'Egg',stock:5})
+  const id = app.pending()[0].operationId
+  await assert.rejects(app.repair(id, {stock:4}), /tidak lagi/)
+  online = true; await assert.rejects(app.sync())
+  const context = await app.inspect(id)
+  assert.equal(context.latest.items[0].stock,4)
+  await app.repair(id,{name:'Egg',stock:4})
+  assert.notEqual(app.pending()[0].operationId,id)
+  reject = false; await app.sync()
+  assert.equal(app.view().items[0].stock,4)
+  assert.equal(app.pending().length,0)
+  assert.notEqual(calls[0].operationId,calls[1].operationId)
+})
+
+test('offline cancellation retains original receipt lines and never credits stock before confirmation', async () => {
+  let online=true
+  const line={key:'1',name:'Egg',unit:'rak',quantity:2,price:10}
+  const data={...empty,items:[{key:'1',stock:8,price:10}],receipts:[{number:'NT-1',status:'ready',lines:[line],total:20}]}
+  const app=createLocalWorkspace(storage(),'user',async path=>path?{number:'NT-1',status:'cancelled',reversals:[{id:'r',value:20}]}:data,()=>online)
+  await app.request();online=false
+  await app.request('/receipts/NT-1/reversals','POST',{type:'cancel',reason:'Cancelled',lines:[{key:'1',quantity:2,restock:2}]})
+  assert.deepEqual(app.view().receipts[0].lines,[line])
+  assert.equal(app.view().receipts[0].pending,true)
+  assert.equal(app.view().items[0].stock,8)
+  online=true;await app.sync()
+  assert.equal(app.view().receipts[0].status,'cancelled')
+  assert.deepEqual(app.view().receipts[0].lines,[line])
 })
 
 test('new receipt references and quantities map to synced customer and product IDs', async () => {

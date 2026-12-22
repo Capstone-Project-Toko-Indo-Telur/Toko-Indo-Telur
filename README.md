@@ -4,7 +4,9 @@
 
 [Panduan APK kasir Android untuk Wi-Fi lokal dan penggunaan offline](./docs/apk-lokal.md)
 
-[Penyimpanan offline lengkap dan migrasi untuk APK 1.11](./docs/offline-workspace.md)
+[Penyimpanan offline lengkap dan migrasi untuk APK 1.12](./docs/offline-workspace.md)
+
+[Pembatalan nota, retur dan pencatatan refund (APK 1.13)](./docs/receipt-returns.md). Membutuhkan migration `019_receipt_reversals.sql`; backup manual memakai JSON v3 dan tetap menerima backup v2.
 
 **WhatsApp QA:** [360dialog Sandbox](./docs/360dialog-sandbox.md) mendukung QA lokal atau [Railway Staging dengan Hugging Face](./docs/360dialog-sandbox.md#railway-staging) untuk satu identitas uji. Outbound nonaktif secara default. Default aplikasi tetap Meta; Baileys dan HMAC Meta tetap tersedia. Jangan arahkan tunnel langsung ke backend.
 
@@ -14,7 +16,7 @@ Sistem Nota Digital & Chatbot Toko Indo Telur adalah aplikasi kasir berbasis web
 
 > **Catatan Status & Batasan Verifikasi (18 Desember 2026):**
 > - Proyek merupakan MVP capstone untuk demonstrasi dan validasi. Website dan backend telah dideploy ke Railway menurut operator: <https://toko-indo-telur-production-4d7958a0.up.railway.app/> (lihat [panduan APK](docs/apk-lokal.md)). AI Service tersedia di https://winsencoded-toko-indo-telur-ai.hf.space. Deployment bukan bukti kesiapan produksi; smoke test URL tidak diulang pada pembaruan ini.
-> - **Offline:** Service Worker, katalog/pelanggan di IndexedDB, dan antrean nota persisten (`localStorage`) mendukung auto-sync/manual sync dan single-flight lock. HTTP `401` pada simpan nota baru maupun sync mempertahankan antrean hingga login kembali. APK Android dapat bekerja offline setelah login online dengan masa izin offline 7 hari. Operator mengonfirmasi tiga nota offline, restart aplikasi, reconnect, tanpa duplikasi dan stok konsisten.
+> - **Offline:** Service Worker, workspace dan antrean nota persisten di IndexedDB (migrasi otomatis dari `localStorage` pada 1.12) mendukung auto-sync/manual sync dan single-flight lock. HTTP `401` pada simpan nota baru maupun sync mempertahankan antrean hingga login kembali. APK Android dapat bekerja offline setelah login online dengan masa izin offline 7 hari. Operator mengonfirmasi tiga nota offline, restart aplikasi, reconnect, tanpa duplikasi dan stok konsisten.
 > - **Integrasi AI:** Menggunakan **Google Gemini API** (`gemini-3.5-flash-lite`) dengan *factuality guard* dan *fallback* aturan sederhana berbasis kata kunci.
 > - **WhatsApp:** Gateway Meta WhatsApp Cloud API dan Baileys tersedia, dengan outbox PostgreSQL, lease pemrosesan, dan status `unknown` untuk timeout outbound ambigu. **Bot sudah bisa menerima dan membalas pesan** di lokal serta sempat membalas di Railway menurut operator. Kendala yang tersisa adalah stabilitas Railway (`401 device_removed` setelah terhubung); pemicunya belum diketahui; [hardening dan uji mock](docs/baileys-stability-report.md) tidak membuktikan stabilitas produksi. Lihat [panduan Railway Baileys](docs/railway-baileys.md).
 > - **Cetak Nota:** Menggunakan fungsi browser `window.print()` dengan layout struk 58 mm (`@media print`); pencetakan pada printer fisik Bluetooth **Iware ZJ-5809** telah diuji coba dan berhasil.
@@ -175,7 +177,7 @@ Pilihan di bawah mengikuti Project Plan; komponen yang belum diputuskan **tidak 
 | REST API AI | **FastAPI** | Diimplementasikan di `ai-service/` dan terdeploy publik di Hugging Face Spaces |
 | Backend aplikasi | Node.js + Express | API produk, pelanggan, nota, pembayaran, backup, sinkronisasi, dan chatbot/webhook tersedia |
 | Database online | PostgreSQL + `pg` untuk produk, stok, transaksi, dan sinkronisasi | Migration `001`–`014` tersedia; baseline QA historis sampai 013 |
-| Penyimpanan offline | Snapshot dan antrean perubahan `localStorage`, cache IndexedDB, backup JSON v2 | Produk, pelanggan, nota, pemasukan, satuan dan tampilan toko disimpan lokal; sinkronisasi dengan ID operasi tetap dan penanganan konflik |
+| Penyimpanan offline | Catatan workspace dan antrean di IndexedDB, migrasi dari `localStorage`, backup JSON v2 | Produk, pelanggan, nota, pemasukan, satuan dan tampilan toko disimpan lokal; sinkronisasi dengan ID operasi tetap dan penanganan konflik |
 | Deployment | Hosting publik untuk web dan API | Railway: <https://toko-indo-telur-production-4d7958a0.up.railway.app/> (dilaporkan operator), [Health API](https://toko-indo-telur-production-4d7958a0.up.railway.app/api/health); database: PostgreSQL melalui Neon; AI Service di Hugging Face Spaces: https://winsencoded-toko-indo-telur-ai.hf.space |
 | Integrasi chat | WhatsApp dan simulator | Meta webhook dan Baileys tersedia; balasan live berhasil menurut operator, stabilitas Railway belum tuntas |
 | Printer | Iware ZJ-5809, kertas 58 mm | Pencetakan 58 mm via browser telah dicoba dan berhasil pada printer fisik |
@@ -268,7 +270,7 @@ Buka URL aplikasi di browser:
 - **Produk & Stok:** [http://localhost:5173/produk](http://localhost:5173/produk) (Katalog, status stok, form tambah/edit).
 - **Katalog API Alternatif:** [http://localhost:5173/katalog-api](http://localhost:5173/katalog-api) (Halaman antarmuka Product API langsung).
 
-> **Alur Antrean Offline:** Jika backend tidak dapat dijangkau saat menyimpan nota, transaksi otomatis disimpan ke antrean persisten browser (`localStorage`). Saat koneksi/aplikasi tersambung kembali, transaksi `pending` otomatis disinkronkan satu per satu dengan `clientId` yang stabil, atau dapat dipicu manual lewat menu **Sinkron → Sinkronkan sekarang** (nota yang ditolak validasi/stok ditandai `failed` untuk ditinjau).
+> **Alur Antrean Offline:** Jika backend tidak dapat dijangkau saat menyimpan nota, transaksi otomatis disimpan ke antrean persisten IndexedDB. Saat koneksi/aplikasi tersambung kembali, transaksi `pending` otomatis disinkronkan satu per satu dengan `clientId` yang stabil, atau dapat dipicu manual lewat menu **Sinkron → Sinkronkan sekarang** (nota yang ditolak validasi/stok ditandai `failed` untuk ditinjau).
 
 ### 3. AI Service (FastAPI)
 
