@@ -1,6 +1,6 @@
 # Pembaruan APK dari aplikasi
 
-Build saat ini: **1.14 (versionCode 15)**, tag **`apk-v1.14`**. Menyederhanakan pembatalan/retur seluruh barang dengan alasan opsional, stok otomatis dan pengurangan keuangan otomatis untuk nota lunas. Memerlukan backend terbaru dengan migration `019_receipt_reversals.sql`. Ikuti [panduan retur](receipt-returns.md) dan [panduan penyimpanan offline](offline-workspace.md). Build lokal tidak otomatis menerbitkan GitHub Release.
+Build saat ini: **1.15 (versionCode 16)**, tag **`apk-v1.15`**. Catatan keuangan menampilkan nama toko pelanggan; klik baris transaksi untuk rincian nota, barang, total, dan retur. Pencarian mendukung nama toko maupun nomor nota. Memerlukan backend terbaru dengan migration `019_receipt_reversals.sql`. Ikuti [panduan retur](receipt-returns.md) dan [panduan penyimpanan offline](offline-workspace.md). Build lokal tidak otomatis menerbitkan GitHub Release.
 
 Versi 1.9 (versionCode 10) memakai backend `https://toko-indo-telur-production-4d7958a0.up.railway.app` dan sumber pembaruan Organization `Capstone-Project-Toko-Indo-Telur/Toko-Indo-Telur`. Untuk berpindah dari APK 1.8 yang masih membaca repo lama, pasang APK 1.9 secara manual di atas instalasi lama, tanpa uninstall. Rilis hasil build ini menggunakan tag `apk-v1.9`. Pastikan variable `FRONTEND_URL` pada service Railway juga diubah ke domain baru; perubahan kode tidak mengubah Variables Railway secara otomatis.
 
