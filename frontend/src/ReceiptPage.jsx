@@ -1515,6 +1515,8 @@ function IncomeDialog({ save, close, busy }) {
 }
 
 function FinanceView({ receipts, entries, add, remove, busy, offline, exportReport, exporting }) {
+  const [selectedNumber, setSelectedNumber] = useState(null)
+  const selectedReceipt = receipts.find(receipt => receipt.number === selectedNumber)
   const [today] = useState(historyDate)
   const [month, setMonth] = useState(today.slice(5, 7))
   const [year, setYear] = useState(today.slice(0, 4))
@@ -1526,11 +1528,11 @@ function FinanceView({ receipts, entries, add, remove, busy, offline, exportRepo
   const records = [
     ...receipts.filter((receipt) => receipt.paymentStatus === 'paid' && receipt.paidAt).map((receipt) => ({
       key: 'nota-' + receipt.number, date: makassarDay.format(new Date(receipt.paidAt)),
-      title: 'Penjualan nota ' + receipt.number, detail: receipt.customer.name, category: 'Penjualan', amount: receipt.paidAmount ?? receipt.total,
+      receiptNumber: receipt.number, title: receipt.customer.name, detail: 'Penjualan', category: 'Penjualan', amount: receipt.paidAmount ?? receipt.total,
     })),
     ...receipts.flatMap(receipt => (receipt.reversals || []).filter(entry => entry.refunded && entry.refundedAt).map(entry => ({
       key: 'refund-' + entry.id, date: makassarDay.format(new Date(entry.refundedAt)),
-      title: 'Pengembalian uang ' + receipt.number, detail: entry.reason, category: 'Retur', amount: -entry.refundDue,
+      receiptNumber: receipt.number, title: receipt.customer.name, detail: entry.reason || 'Pengembalian uang', category: 'Retur', amount: -entry.refundDue,
     }))),
     ...entries.map((entry) => ({
       key: 'manual-' + entry.id, entry, date: entry.date,
@@ -1541,7 +1543,7 @@ function FinanceView({ receipts, entries, add, remove, busy, offline, exportRepo
   const prefix = year + (month === 'all' ? '' : '-' + month)
   const search = query.trim().toLocaleLowerCase('id-ID')
   const visible = records.filter((record) => record.date.startsWith(prefix) &&
-    (record.title + ' ' + record.detail + ' ' + record.category).toLocaleLowerCase('id-ID').includes(search))
+    (record.title + ' ' + record.detail + ' ' + record.category + ' ' + (record.receiptNumber || '')).toLocaleLowerCase('id-ID').includes(search))
   const total = visible.reduce((sum, record) => sum + record.amount, 0)
   const average = visible.length ? Math.round(total / visible.length) : 0
   const periodLabel = month === 'all' ? 'Tahun ' + year : monthNames[Number(month) - 1] + ' ' + year
@@ -1576,6 +1578,7 @@ function FinanceView({ receipts, entries, add, remove, busy, offline, exportRepo
         </div>
       </div>
       {adding && <IncomeDialog save={add} close={() => setAdding(false)} busy={busy} />}
+      {selectedReceipt && <FinanceReceiptDialog receipt={selectedReceipt} close={() => setSelectedNumber(null)} />}
 
       <section className="nota-finance-summary" aria-label={'Ringkasan ' + periodLabel}>
         <div className="nota-finance-card nota-finance-total"><span>Pemasukan bersih setelah refund</span><strong>{money(total)}</strong><small>{periodLabel}</small></div>
@@ -1609,9 +1612,13 @@ function FinanceView({ receipts, entries, add, remove, busy, offline, exportRepo
           <thead><tr><th scope="col">Tanggal</th><th scope="col">Keterangan</th><th scope="col">Kategori</th><th scope="col">Jenis</th><th scope="col">Nominal</th><th scope="col"><span className="nota-visually-hidden">Aksi</span></th></tr></thead>
           <tbody>
             {shown.map((record) => (
-              <tr key={record.key}>
+              <tr key={record.key} className={record.receiptNumber ? 'nota-finance-receipt-row' : undefined}
+                onClick={record.receiptNumber ? () => setSelectedNumber(record.receiptNumber) : undefined}>
                 <td><time dateTime={record.date}>{financeDateLabel(record.date)}</time></td>
-                <th scope="row"><strong>{record.title}</strong><small>{record.detail}</small></th>
+                <th scope="row">{record.receiptNumber ? <button type="button" className="nota-finance-receipt-link"
+                  aria-haspopup="dialog" aria-label={'Lihat rincian pesanan ' + record.title + ', ' + record.receiptNumber}
+                  onClick={event => { event.stopPropagation(); setSelectedNumber(record.receiptNumber) }}>{record.title}</button>
+                  : <strong>{record.title}</strong>}<small>{record.detail}</small></th>
                 <td>{record.category}</td>
                 <td><span className="nota-finance-in">{record.amount < 0 ? 'Keluar' : 'Masuk'}</span></td>
                 <td className="nota-finance-amount">{record.amount >= 0 ? '+' : ''}{money(record.amount)}</td>
@@ -1634,6 +1641,29 @@ function FinanceView({ receipts, entries, add, remove, busy, offline, exportRepo
       <p className="nota-finance-note">Total pemasukan adalah uang masuk yang tercatat, bukan laba usaha.</p>
     </div>
   )
+}
+
+function FinanceReceiptDialog({ receipt, close }) {
+  return <dialog className="nota-customer-dialog" aria-labelledby="finance-receipt-title"
+    ref={element => { if (element && !element.open) element.showModal() }}
+    onCancel={event => { event.preventDefault(); close() }}>
+    <header><h2 id="finance-receipt-title">Rincian pesanan</h2><button type="button" aria-label="Tutup" onClick={close}>×</button></header>
+    <div className="nota-customer-fields">
+      <div><h3>{receipt.customer.name}</h3><p>{receipt.number}</p><p>{receipt.customer.area || receipt.customer.address}</p></div>
+      <ul className="nota-finance-receipt-items">
+        {(receipt.lines || []).map(line => <li key={line.key}><div><strong>{line.name}</strong>
+          <p>{line.quantity} {line.unit} × {money(line.price)}</p></div><strong>{money(Math.round(line.quantity * line.price * 100) / 100)}</strong></li>)}
+      </ul>
+      <p>Total nota: <strong>{money(receipt.total)}</strong></p>
+      {(receipt.reversals || []).map(entry => <div key={entry.id}>
+        <strong>{entry.type === 'cancel' ? 'Pembatalan' : 'Retur'}: −{money(entry.value)}</strong>
+        {entry.reason && <p>{entry.reason}</p>}
+        <p>{entry.lines.map(line => { const item = receipt.lines.find(item => item.key === line.key); return `${item?.name || line.key}: ${line.quantity} ${item?.unit || ''}` }).join('; ')}</p>
+      </div>)}
+      {!!receipt.reversals?.length && <p>Nilai setelah pembatalan/retur: <strong>{money(remainingBill(receipt))}</strong></p>}
+    </div>
+    <footer><button type="button" className="nota-primary" onClick={close}>Tutup rincian</button></footer>
+  </dialog>
 }
 
 function SyncView({ receipts, lastSync, sync, discard, review, busy, syncing }) {

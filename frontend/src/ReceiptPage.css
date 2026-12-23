@@ -802,6 +802,13 @@
 .nota-finance-table :is(th, td) { padding: 12px 20px; border: 0; text-align: left; font-weight: 400; vertical-align: middle; }
 .nota-finance-table thead th { font-weight: 600; }
 .nota-finance-table tbody tr { border-top: 1px solid var(--nota-line); }
+.nota-finance-receipt-row { cursor: pointer; }
+.nota-finance-receipt-row:hover, .nota-finance-receipt-row:focus-within { background: var(--nota-bg); }
+.nota-finance-table .nota-finance-receipt-link { display: block; padding: 0; border: 0; border-radius: 4px; background: transparent; color: inherit; text-align: left; font: inherit; font-weight: 700; cursor: pointer; }
+.nota-finance-receipt-link:focus-visible { outline: 2px solid #0e7069; outline-offset: 4px; }
+.nota-finance-receipt-items { list-style: none; margin: 0; padding: 0; }
+.nota-finance-receipt-items li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; padding: 12px 0; border-bottom: 1px solid var(--nota-line); }
+.nota-finance-receipt-items li > div { min-width: 0; overflow-wrap: anywhere; }
 .nota-finance-table tbody th strong { display: block; font-weight: 700; }
 .nota-finance-table tbody th small { display: block; color: var(--nota-muted); font-size: 14px; }
 .nota-finance-table tbody td:first-child, .nota-finance-table tbody td:nth-child(3) { color: var(--nota-muted); white-space: nowrap; }
