@@ -118,12 +118,12 @@ public class ThermalPrinter extends Plugin {
                 OutputStream out = socket.getOutputStream();
                 byte[] bytes = EscPos58.encode(text);
                 started = true;
-                final int chunkSize = 512;
+                final int chunkSize = 128;
                 for (int offset = 0; offset < bytes.length; offset += chunkSize) {
                     int length = Math.min(chunkSize, bytes.length - offset);
                     out.write(bytes, offset, length);
                     out.flush();
-                    if (offset + length < bytes.length) Thread.sleep(12);
+                    if (offset + length < bytes.length) Thread.sleep(45);
                 }
                 // Let the printer's input buffer drain before closing RFCOMM.
                 Thread.sleep(350);

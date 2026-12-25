@@ -2173,7 +2173,7 @@ function receiptText(receipt, lines, { storeName, storeAddress }) {
         : pair('  ' + quantity + ' ' + unit + ' x ' + thousands.format(price), thousands.format(savedSubtotal ?? subtotal({ price, quantity }))),
     ]),
     ...(lines.length ? [divider, lines.length + ' jenis barang'] : ['Rincian barang tidak tersedia', divider]),
-    pair('TOTAL AWAL', money(receipt.total)),
+    pair('TOTAL', money(receipt.total)),
     ...(receipt.reversals?.length ? [
       'Status: ' + historyStatuses[receipt.status],
       ...receipt.reversals.map(entry => pair(entry.type === 'cancel' ? 'DIBATALKAN' : 'RETUR', money(entry.value))),
