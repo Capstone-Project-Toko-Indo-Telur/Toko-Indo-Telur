@@ -704,6 +704,7 @@ function ReceiptWorkspace({ initialView = 'new', account, setAccount, signOut, o
   const selectedItems = availableItems
     .map((item) => ({ ...item, quantity: readQuantity(quantities, itemKey(item)) }))
     .filter(({ quantity }) => quantity > 0)
+    .sort((a, b) => (quantities[String(itemKey(a)) + ':selectedOrder'] ?? Number.MAX_SAFE_INTEGER) - (quantities[String(itemKey(b)) + ':selectedOrder'] ?? Number.MAX_SAFE_INTEGER))
   const total = selectedItems.reduce((sum, item) => sum + subtotal(item), 0)
 
   function openView(nextView) {
@@ -1012,7 +1013,13 @@ function ReceiptWorkspace({ initialView = 'new', account, setAccount, signOut, o
   }
 
   function changeQuantity(name, quantity) {
-    setQuantities((current) => ({ ...current, [name]: quantity }))
+    setQuantities((current) => {
+      const next = { ...current, [name]: quantity }
+      const orderKey = String(name) + ':selectedOrder'
+      if (quantity > 0 && next[orderKey] === undefined) next[orderKey] = Math.max(0, ...Object.entries(next).filter(([key, value]) => key.endsWith(':selectedOrder') && Number.isFinite(value)).map(([, value]) => value)) + 1
+      if (quantity <= 0) delete next[orderKey]
+      return next
+    })
   }
 
   function saveItem(values, existing) {
@@ -1237,7 +1244,11 @@ function ReceiptWorkspace({ initialView = 'new', account, setAccount, signOut, o
             repeat={(entry, receipt) => {
               openView('new')
               chooseCustomer(entry)
-              setQuantities(Object.fromEntries(availableItems.map((item) => [itemKey(item), Math.min(item.available, readQuantity(receipt.quantities, itemKey(item)))])))
+              const savedOrder = new Map((receipt.lines || []).map((line, index) => [String(line.key), index + 1]))
+              setQuantities(Object.fromEntries(availableItems.flatMap((item, index) => {
+                const quantity = Math.min(item.available, readQuantity(receipt.quantities, itemKey(item)))
+                return quantity > 0 ? [[itemKey(item), quantity], [String(itemKey(item)) + ':selectedOrder', savedOrder.get(String(itemKey(item))) ?? receipt.lines.length + index + 1]] : []
+              })))
               setNotice('Periksa barang dan jumlah sebelum menyimpan nota baru.')
             }} />}
           {view === 'finance' && <FinanceView receipts={savedReceipts} entries={incomeEntries} add={addIncome} remove={removeIncome}

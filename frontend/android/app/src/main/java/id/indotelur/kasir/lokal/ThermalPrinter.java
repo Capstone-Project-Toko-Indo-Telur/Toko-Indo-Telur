@@ -111,15 +111,28 @@ public class ThermalPrinter extends Plugin {
             try (BluetoothSocket socket = device.createRfcommSocketToServiceRecord(SERIAL_PORT)) {
                 activeSocket = socket;
                 // Closing the socket interrupts a blocked connect or write, including on older Android.
-                deadline = worker.schedule(() -> close(socket), 20, TimeUnit.SECONDS);
+                // Long receipts may need substantially more than 20 seconds on small Bluetooth printers.
+                // Keep a generous overall timeout while continuing to write in small flushed chunks.
+                deadline = worker.schedule(() -> close(socket), 120, TimeUnit.SECONDS);
                 socket.connect();
                 OutputStream out = socket.getOutputStream();
                 byte[] bytes = EscPos58.encode(text);
                 started = true;
-                out.write(bytes);
-                out.flush();
+                final int chunkSize = 512;
+                for (int offset = 0; offset < bytes.length; offset += chunkSize) {
+                    int length = Math.min(chunkSize, bytes.length - offset);
+                    out.write(bytes, offset, length);
+                    out.flush();
+                    if (offset + length < bytes.length) Thread.sleep(12);
+                }
+                // Let the printer's input buffer drain before closing RFCOMM.
+                Thread.sleep(350);
             } catch (SecurityException denied) {
                 call.reject("Izinkan akses Perangkat di sekitar pada pengaturan aplikasi.", "PERMISSION");
+                return;
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                call.reject("Pengiriman cetak terhenti. Periksa kertas sebelum mencoba lagi.", "CONNECTION");
                 return;
             } catch (IOException error) {
                 // A write can fail after a partial print. Never resend automatically.
