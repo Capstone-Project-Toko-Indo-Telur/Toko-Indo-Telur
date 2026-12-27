@@ -423,6 +423,12 @@ try {
   assert.equal(recoveredReturns.receipts.find(receipt=>receipt.number===readySale.number).status,'cancelled');
   assert.equal(recoveredReturns.items.find(item=>item.name==='Return test').stock,7);
   assert.equal(recoveredReturns.receipts.find(receipt=>receipt.number===unpaidSale.number).paidAmount,100);
+  const pricedProduct = (await request()).items.find(item=>item.name==='Return test');
+  const specialSale = await request('/receipts','POST',{clientId:randomUUID(),customerId:(await request()).customers[0].id,status:'draft',items:[{key:pricedProduct.key,quantity:2,price:75,customPrice:true}]},201);
+  const specialSnapshot=await request();
+  assert.equal(specialSnapshot.receipts.find(receipt=>receipt.number===specialSale.number).total,150);
+  assert.equal(specialSnapshot.receipts.find(receipt=>receipt.number===specialSale.number).lines[0].price,75);
+  assert.equal(specialSnapshot.items.find(item=>item.key===pricedProduct.key).price,100);
   console.log("OK: dashboard, offline deduplication, cancellation, partial returns, refunds, net payment and backup restore.");
 } finally {
   if (server) await new Promise((resolve) => server.close(resolve));

@@ -310,13 +310,14 @@ function subtotal(item) {
   return Math.round(Math.round(item.price * 100) * Math.round(item.quantity * 1000) / 1000) / 100
 }
 
-function ItemRows({ items, remove }) {
+function ItemRows({ items, remove, changePrice }) {
   return items.map((item) => (
     <div className="nota-order-row" key={itemKey(item)}>
       <ItemIcon item={item} />
       <div>
         <strong>{item.name}</strong>
         <div className="nota-muted">{item.quantity} {item.unit} × {remove ? thousands.format(item.price) : money(item.price)}</div>
+        {changePrice && <label className="nota-special-price">Harga nota per {item.unit} (Rp)<input type="number" min="0" step="0.01" max="999999999999.99" aria-label={'Harga nota ' + item.name} value={item.price} onChange={event => changePrice(itemKey(item), event.target.value)} /><small>Hanya untuk nota ini</small></label>}
         {remove && <strong>{money(subtotal(item))}</strong>}
       </div>
       {remove
@@ -467,6 +468,7 @@ function ReceiptWorkspace({ initialView = 'new', account, setAccount, signOut, o
   const [customer, setCustomer] = useState(null)
   const [step, setStep] = useState(0)
   const [quantities, setQuantities] = useState({})
+  const [specialPrices, setSpecialPrices] = useState({})
   const [savedReceipts, setReceipts] = useState([])
   const [incomeEntries, setIncomeEntries] = useState([])
   const [queue, setQueue] = useState(() => storage.readQueue())
@@ -569,7 +571,8 @@ function ReceiptWorkspace({ initialView = 'new', account, setAccount, signOut, o
   async function applySnapshot(data) {
     if (data.profile) setProfile(data.profile)
     setCustomer(current => current ? workspace.resolve(current) : current)
-    setQuantities(current => Object.fromEntries(Object.entries(current).map(([key, value]) => [workspace.resolve(key), value])))
+    setQuantities(current => Object.fromEntries(Object.entries(current).map(([key, value]) => [key.endsWith(':selectedOrder') ? workspace.resolve(key.slice(0, -14)) + ':selectedOrder' : workspace.resolve(key), value])))
+    setSpecialPrices(current => Object.fromEntries(Object.entries(current).map(([key, value]) => [workspace.resolve(key), value])))
     const capturedAt = data.capturedAt || new Date().toISOString()
     catalogLoaded.current = true
     setCatalogAt(capturedAt)
@@ -702,7 +705,7 @@ function ReceiptWorkspace({ initialView = 'new', account, setAccount, signOut, o
   })
   const itemPickerPage = usePagination(visibleItems, 8, JSON.stringify([searchItem, unitFilter]))
   const selectedItems = availableItems
-    .map((item) => ({ ...item, quantity: readQuantity(quantities, itemKey(item)) }))
+    .map((item) => ({ ...item, price: specialPrices[itemKey(item)] ?? item.price, customPrice: specialPrices[itemKey(item)] !== undefined, quantity: readQuantity(quantities, itemKey(item)) }))
     .filter(({ quantity }) => quantity > 0)
     .sort((a, b) => (quantities[String(itemKey(a)) + ':selectedOrder'] ?? Number.MAX_SAFE_INTEGER) - (quantities[String(itemKey(b)) + ':selectedOrder'] ?? Number.MAX_SAFE_INTEGER))
   const total = selectedItems.reduce((sum, item) => sum + subtotal(item), 0)
@@ -722,6 +725,7 @@ function ReceiptWorkspace({ initialView = 'new', account, setAccount, signOut, o
       setCustomer(null)
       setStep(0)
       setQuantities({})
+      setSpecialPrices({})
       setItemQuery('')
       setUnitFilter('all')
       setSaveAs('ready')
@@ -751,6 +755,7 @@ function ReceiptWorkspace({ initialView = 'new', account, setAccount, signOut, o
     chooseCustomer(receipt.customer)
     setReviewingQueued(entry)
     setSaveAs(receipt.status)
+    setSpecialPrices(Object.fromEntries((receipt.lines || []).map(line => [line.key, line.price])))
     const adjusted = adjustDraftStock(receipt.quantities, availableCatalog(items, queue, entry.payload.clientId), receipt.lines)
     setQuantities(adjusted.quantities)
     setDraftStockNotice(adjusted)
@@ -801,6 +806,7 @@ function ReceiptWorkspace({ initialView = 'new', account, setAccount, signOut, o
     chooseCustomer(receipt.customer)
     setEditingDraft(receipt)
     setSaveAs('draft')
+    setSpecialPrices(Object.fromEntries((receipt.lines || []).map(line => [line.key, line.price])))
     const adjusted = adjustDraftStock(receipt.quantities, availableCatalog(catalog, queueRef.current), receipt.lines)
     setQuantities(adjusted.quantities)
     setDraftStockNotice(adjusted)
@@ -829,8 +835,8 @@ function ReceiptWorkspace({ initialView = 'new', account, setAccount, signOut, o
         window.scrollTo(0, 0)
         return
       }
-      const lines = selectedItems.map(({ key, name, unit, quantity, price }) => ({ key, name, unit, quantity, price }))
-      const items = lines.map(({ key, quantity, price }) => ({ key, quantity, price }))
+      const lines = selectedItems.map(({ key, name, unit, quantity, price, customPrice }) => ({ key, name, unit, quantity, price, customPrice }))
+      const items = lines.map(({ key, quantity, price, customPrice }) => ({ key, quantity, price, customPrice }))
       if (editingDraft) {
         if (editingDraft.local) {
           const entry = queueRef.current.find(x => x.receipt.number === editingDraft.number)
@@ -1196,7 +1202,7 @@ function ReceiptWorkspace({ initialView = 'new', account, setAccount, signOut, o
                   <h2 id="nota-cart-title">Keranjang nota</h2><span className="nota-cart-count">{selectedItems.length} barang</span>
                 </div>
                 {selectedItems.length
-                  ? <div className="nota-order-rows"><ItemRows items={selectedItems} remove={(key) => changeQuantity(key, 0)} /></div>
+                  ? <div className="nota-order-rows"><ItemRows items={selectedItems} changePrice={(key, value) => { const price = Number(value); if (Number.isFinite(price) && price >= 0 && price <= 999999999999.99) setSpecialPrices(current => ({ ...current, [key]: Math.round(price * 100) / 100 })) }} remove={(key) => changeQuantity(key, 0)} /></div>
                   : <div className="nota-cart-empty"><Icon name="basket" /><strong>Keranjang masih kosong</strong><p>Tekan tombol + pada barang.</p></div>}
                 <div className="nota-cart-footer">
                   <Total total={total} />
@@ -1244,10 +1250,11 @@ function ReceiptWorkspace({ initialView = 'new', account, setAccount, signOut, o
             repeat={(entry, receipt) => {
               openView('new')
               chooseCustomer(entry)
+              setSpecialPrices(Object.fromEntries((receipt.lines || []).map(line => [line.key, line.price])))
               const savedOrder = new Map((receipt.lines || []).map((line, index) => [String(line.key), index + 1]))
               setQuantities(Object.fromEntries(availableItems.flatMap((item, index) => {
                 const quantity = Math.min(item.available, readQuantity(receipt.quantities, itemKey(item)))
-                return quantity > 0 ? [[itemKey(item), quantity], [String(itemKey(item)) + ':selectedOrder', savedOrder.get(String(itemKey(item))) ?? receipt.lines.length + index + 1]] : []
+                return quantity > 0 ? [[itemKey(item), quantity], [String(itemKey(item)) + ':selectedOrder', savedOrder.get(String(itemKey(item))) ?? (receipt.lines || []).length + index + 1]] : []
               })))
               setNotice('Periksa barang dan jumlah sebelum menyimpan nota baru.')
             }} />}
@@ -1291,7 +1298,9 @@ function adjustDraftStock(quantities, items, lines = []) {
   const catalog = new Map(items.map((item) => [itemKey(item), item]))
   const names = new Map(lines.map((line) => [line.key, line.name]))
   const adjusted = { quantities: {}, removed: [], reduced: [] }
+  const savedOrder = new Map(lines.map((line, index) => [String(line.key), index + 1]))
   for (const [key, quantity] of Object.entries(quantities ?? {})) {
+    if (key.endsWith(':selectedOrder')) continue
     if (quantity <= 0) continue
     const item = catalog.get(key)
     const name = item?.name ?? names.get(key) ?? 'Produk #' + key
@@ -1300,6 +1309,7 @@ function adjustDraftStock(quantities, items, lines = []) {
       continue
     }
     adjusted.quantities[key] = Math.min(quantity, item.available)
+    adjusted.quantities[key + ':selectedOrder'] = quantities[key + ':selectedOrder'] ?? savedOrder.get(key) ?? savedOrder.size + Object.keys(adjusted.quantities).length
     if (quantity > item.available) adjusted.reduced.push(name + ' (' + quantity + ' → ' + item.available + ' ' + item.unit + ')')
   }
   return adjusted

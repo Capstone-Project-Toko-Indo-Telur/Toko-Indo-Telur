@@ -305,7 +305,7 @@ function receiptLines(items) {
   if (!Array.isArray(items) || !items.length || items.length > 200) fail("Isi barang nota tidak valid.");
   const lines = items.map((line) => {
     if (!line || typeof line !== "object") fail("Barang tidak valid.");
-    return { key: id(line.key), quantity: decimal(line.quantity, 3, 99999999999.999, 0.001), price: decimal(line.price, 2, 999999999999.99) };
+    return { key: id(line.key), quantity: decimal(line.quantity, 3, 99999999999.999, 0.001), price: decimal(line.price, 2, 999999999999.99), customPrice: line.customPrice === true };
   });
   if (new Set(lines.map((line) => line.key)).size !== lines.length) fail("Produk ganda dalam satu nota.");
   return lines;
@@ -315,7 +315,7 @@ async function lockReceiptProducts(client, lines) {
   const products = await lockProducts(client, lines.map((line) => line.key));
   checkStock(products, lines);
   for (const line of lines) {
-    if (Number(products.get(line.key).price) !== line.price) fail("Harga produk berubah. Periksa kembali nota.", 409);
+    if (!line.customPrice && Number(products.get(line.key).price) !== line.price) fail("Harga produk berubah. Periksa kembali nota.", 409);
   }
   return products;
 }
@@ -326,7 +326,7 @@ async function writeReceiptLines(client, saleId, lines, products) {
     await client.query(`
       INSERT INTO transaction_items (transaction_id, product_id, product_name_snapshot, unit_snapshot, quantity, unit_price)
       VALUES ($1,$2,$3,$4,$5,$6)
-    `, [saleId, line.key, row.name, row.unit, line.quantity, row.price]);
+    `, [saleId, line.key, row.name, row.unit, line.quantity, line.price]);
   }
 }
 

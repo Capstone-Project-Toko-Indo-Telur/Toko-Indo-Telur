@@ -245,6 +245,9 @@
 .nota-order-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 11px; padding-block: 13px; }
 .nota-order-row + .nota-order-row { border-top: 1px solid var(--nota-line); }
 .nota-cart .nota-order-row { align-items: start; }
+.nota-special-price { display: grid; gap: 4px; margin-top: 8px; font-size: 13px; }
+.nota-special-price input { width: 100%; min-width: 0; padding: 8px; }
+.nota-special-price small { color: var(--nota-muted); }
 .nota-cart .nota-order-row button { color: var(--nota-muted); }
 .nota-cart-footer { border-top: 1px solid var(--nota-line); padding: 12px 20px 16px; }
 .nota-total { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; margin-bottom: 8px; color: var(--nota-muted); }
