@@ -1,6 +1,6 @@
 # Pembaruan APK dari aplikasi
 
-Build saat ini: **1.18 (versionCode 19)**, tag **`apk-v1.18`**. Harga khusus per barang pada nota tanpa mengubah harga katalog. Perbaikan urutan barang saat pemeriksaan stok dan membuka draft. Backend harus diperbarui untuk menerima harga khusus; tidak ada migration tambahan setelah `019_receipt_reversals.sql`. Build lokal tidak otomatis menerbitkan GitHub Release.
+Build saat ini: **1.19 (versionCode 20)**, tag **`apk-v1.19`**. Harga nota diubah melalui ikon pensil di samping tong sampah. Dialog menyediakan tombol Batal dan Ganti harga; harga katalog tetap sama. Memerlukan backend harga khusus dari v1.18, tanpa migration tambahan. Build lokal tidak otomatis menerbitkan GitHub Release.
 
 Versi 1.9 (versionCode 10) memakai backend `https://toko-indo-telur-production-4d7958a0.up.railway.app` dan sumber pembaruan Organization `Capstone-Project-Toko-Indo-Telur/Toko-Indo-Telur`. Untuk berpindah dari APK 1.8 yang masih membaca repo lama, pasang APK 1.9 secara manual di atas instalasi lama, tanpa uninstall. Rilis hasil build ini menggunakan tag `apk-v1.9`. Pastikan variable `FRONTEND_URL` pada service Railway juga diubah ke domain baru; perubahan kode tidak mengubah Variables Railway secara otomatis.
 

@@ -311,20 +311,45 @@ function subtotal(item) {
 }
 
 function ItemRows({ items, remove, changePrice }) {
-  return items.map((item) => (
+  const [editingKey, setEditingKey] = useState(null)
+  const editing = items.find(item => itemKey(item) === editingKey)
+  return <>{items.map((item) => (
     <div className="nota-order-row" key={itemKey(item)}>
       <ItemIcon item={item} />
       <div>
         <strong>{item.name}</strong>
         <div className="nota-muted">{item.quantity} {item.unit} × {remove ? thousands.format(item.price) : money(item.price)}</div>
-        {changePrice && <label className="nota-special-price">Harga nota per {item.unit} (Rp)<input type="number" min="0" step="0.01" max="999999999999.99" aria-label={'Harga nota ' + item.name} value={item.price} onChange={event => changePrice(itemKey(item), event.target.value)} /><small>Hanya untuk nota ini</small></label>}
         {remove && <strong>{money(subtotal(item))}</strong>}
       </div>
       {remove
-        ? <button type="button" className="nota-text-button" aria-label={'Hapus ' + item.name} onClick={() => remove(itemKey(item))}><Icon name="trash" /></button>
+        ? <div className="nota-cart-item-actions">
+          {changePrice && <button type="button" className="nota-text-button" aria-label={'Ganti harga ' + item.name} aria-haspopup="dialog" onClick={() => setEditingKey(itemKey(item))}><Icon name="edit" /></button>}
+          <button type="button" className="nota-text-button" aria-label={'Hapus ' + item.name} onClick={() => remove(itemKey(item))}><Icon name="trash" /></button>
+        </div>
         : <strong>{money(subtotal(item))}</strong>}
     </div>
-  ))
+  ))}{editing && changePrice && <ReceiptPriceDialog item={editing} close={() => setEditingKey(null)} save={price => { changePrice(itemKey(editing), price); setEditingKey(null) }} />}</>
+}
+
+function ReceiptPriceDialog({ item, save, close }) {
+  function submit(event) {
+    event.preventDefault()
+    const price = Number(new FormData(event.currentTarget).get('price'))
+    if (Number.isFinite(price) && price >= 0 && price <= 999999999999.99) save(price)
+  }
+  return <dialog className="nota-customer-dialog" aria-labelledby="nota-price-title"
+    ref={element => { if (element && !element.open) element.showModal() }}
+    onCancel={event => { event.preventDefault(); close() }}>
+    <form onSubmit={submit}>
+      <header><h2 id="nota-price-title">Ganti harga</h2><button type="button" aria-label="Tutup" onClick={close}>×</button></header>
+      <div className="nota-customer-fields">
+        <strong>{item.name}</strong>
+        <label>Harga per {item.unit} (Rp)<input name="price" type="number" inputMode="decimal" min="0" max="999999999999.99" step="0.01" required defaultValue={item.price} autoFocus /></label>
+        <p className="nota-muted">Harga ini hanya berlaku untuk nota ini. Harga di daftar produk tetap sama.</p>
+      </div>
+      <footer><button type="button" onClick={close}>Batal</button><button type="submit" className="nota-primary">Ganti harga</button></footer>
+    </form>
+  </dialog>
 }
 
 const secondaryViews = new Set(['backup', 'sync', 'account'])
